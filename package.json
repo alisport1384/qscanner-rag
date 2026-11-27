@@ -1,0 +1,22 @@
+{
+  "name": "qscanner-rag",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "اسکنر جهانی چندمنبعی → پاک‌سازی، طبقه‌بندی، چانک و دیتاست Qwen روی Hugging Face (Cloudflare Worker + D1 + Python exporter)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:wipe": "wrangler d1 execute qscanner_rag --file=./wipe.sql --remote",
+    "db:apply": "wrangler d1 execute qscanner_rag --file=./schema.sql --remote",
+    "db:seed": "node tools/seed-targets.mjs",
+    "db:apply:local": "wrangler d1 execute qscanner_rag --file=./schema.sql --local",
+    "db:stats": "wrangler d1 execute qscanner_rag --command=\"SELECT 'sources' t, COUNT(*) n FROM sources UNION ALL SELECT 'docs', COUNT(*) FROM docs UNION ALL SELECT 'chunks', COUNT(*) FROM chunks UNION ALL SELECT 'batches', COUNT(*) FROM export_batches\" --remote",
+    "test": "node test/util.test.js && node test/targets.test.js && node test/engines.test.js && node test/classify.test.js && node test/clean.test.js && node test/rag.test.js && node test/api.test.js && node test/pipeline.test.js",
+    "hf:upload": "python3 tools/hf_upload.py",
+    "hf:dry": "python3 tools/hf_upload.py --dry-run"
+  },
+  "devDependencies": {
+    "wrangler": "^4.86.0"
+  }
+}

@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QScanner RAG — پنل اسکنر</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2230; --line: #263042;
+    --fg: #e6edf3; --mut: #8b98a9; --ok: #2ea043; --warn: #d29922; --bad: #f85149;
+    --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg); line-height: 1.7;
+    font-family: "Vazirmatn", "Segoe UI", Tahoma, "Iranian Sans", system-ui, sans-serif;
+    font-size: 14px;
+  }
+  a { color: var(--accent); }
+  header {
+    position: sticky; top: 0; z-index: 5; background: rgba(13,17,23,.94);
+    border-bottom: 1px solid var(--line); padding: 10px 16px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    backdrop-filter: blur(6px);
+  }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 700; }
+  .tag { font-size: 11px; color: var(--mut); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+  main { padding: 16px; max-width: 1180px; margin: 0 auto; }
+  section { margin-bottom: 18px; }
+  h2 { font-size: 13px; color: var(--mut); font-weight: 600; margin: 0 0 8px; letter-spacing: .2px; }
+  .grid5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .grid-n { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .stat { text-align: center; padding: 16px 10px; }
+  .stat .n { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.25; }
+  .stat .l { font-size: 12px; color: var(--mut); }
+  .stat .s { font-size: 11px; color: #6e7b8d; margin-top: 2px; }
+  .stat.k-found .n { color: #79c0ff; }
+  .stat.k-reg .n { color: #7ee787; }
+  .stat.k-clean .n { color: #d2a8ff; }
+  .stat.k-up .n { color: #ffa657; }
+  .stat.k-ip .n { color: #ff7b72; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; vertical-align: top; }
+  th { color: var(--mut); font-weight: 600; white-space: nowrap; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pill { font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); white-space: nowrap; }
+  .pill.ok { color: #7ee787; border-color: #1f5c2c; background: #12261a; }
+  .pill.warn { color: #e3b341; border-color: #5c4a15; background: #241d0e; }
+  .pill.bad { color: #ff7b72; border-color: #6b2321; background: #2a1414; }
+  .bar { height: 6px; background: #21283a; border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .bar > i { display: block; height: 100%; background: var(--ok); }
+  .bar.warn > i { background: var(--warn); }
+  .bar.bad > i { background: var(--bad); }
+  button, input, select {
+    font: inherit; color: var(--fg); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 9px; padding: 6px 11px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: #3b4759; background: #222a3a; }
+  button.primary { background: #1f6feb; border-color: #388bfd; }
+  button.danger { background: #3a1512; border-color: #6b2321; color: #ffa198; }
+  button:disabled { opacity: .5; cursor: progress; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  label.f { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--mut); }
+  input[type=number] { width: 74px; }
+  input[type=password], input.txt { width: 210px; }
+  .hint { font-size: 11.5px; color: #6e7b8d; }
+  .log { background: #0b0f16; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; max-height: 150px; overflow: auto; font-family: ui-monospace, Menlo, monospace; direction: ltr; text-align: left; white-space: pre-wrap; }
+  .scroll { overflow-x: auto; }
+  @media (max-width: 900px) { .grid5 { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>QScanner RAG</h1>
+  <span class="tag" id="tVer">—</span>
+  <span class="tag" id="tEpoch">epoch —</span>
+  <span class="tag" id="tNext">بعدی —</span>
+  <span class="tag" id="tUpload">آپلود —</span>
+  <span style="flex:1"></span>
+  <label class="f">توکن admin
+    <input type="password" id="tok" placeholder="ADMIN_TOKEN" autocomplete="off">
+  </label>
+  <button id="bRefresh">تازه‌سازی</button>
+  <label class="f"><input type="checkbox" id="auto" checked> خودکار</label>
+</header>
+
+<main>
+  <!-- ۵ عدد اصلی که کاربر خواسته بود -->
+  <section>
+    <h2> پنج عدد اصلی</h2>
+    <div class="grid5">
+      <div class="card stat k-found"><div class="n" id="nFound">0</div><div class="l">منبع کشف‌شده</div><div class="s">sources_discovered</div></div>
+      <div class="card stat k-reg"><div class="n" id="nReg">0</div><div class="l">ثبت‌شده (تأییدشده)</div><div class="s">sources_confirmed</div></div>
+      <div class="card stat k-clean"><div class="n" id="nClean">0</div><div class="l">پاک‌سازی و آماده</div><div class="s">docs_ready</div></div>
+      <div class="card stat k-up"><div class="n" id="nUp">0</div><div class="l">آپلودشده به HF</div><div class="s">records_uploaded</div></div>
+      <div class="card stat k-ip"><div class="n" id="nIp">0</div><div class="l">در حال پردازش</div><div class="s">صف زندهٔ D1</div></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span class="hint" id="ipDetail">—</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>جریان داده</h2>
+    <div class="grid-n" id="flow"></div>
+  </section>
+
+  <section>
+    <h2>نگهبان سقف‌های پلن رایگان</h2>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <strong id="gOverall">—</strong>
+        <span class="hint" id="gReason"></span>
+        <button id="bUsage">خواندن مصرف از Cloudflare</button>
+      </div>
+      <div class="grid-n" style="margin-top:10px" id="gItems"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>تنظیمات و ریتم</h2>
+    <div class="card">
+      <div class="row">
+        <label class="f">بازهٔ آپلود (ساعت) <input type="number" id="cUpload" min="1" max="168"></label>
+        <label class="f">بازهٔ کشف (ساعت) <input type="number" id="cRefresh" min="1" max="168"></label>
+        <label class="f">بازهٔ برداشت (ساعت) <input type="number" id="cHarvest" min="1" max="168"></label>
+        <label class="f">نگهداری منبع (ماه) <input type="number" id="cRetention" min="1" max="36"></label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="f"><input type="checkbox" id="cAuto"> کشف خودکار</label>
+        <label class="f"><input type="checkbox" id="cHarv"> برداشت خودکار</label>
+        <label class="f"><input type="checkbox" id="cRag"> پاک‌سازی/چانک</label>
+        <label class="f"><input type="checkbox" id="cExp"> بسته‌بندی/آپلود</label>
+        <span style="flex:1"></span>
+        <button class="primary" id="bSave">ذخٔهٔ تنظیمات</button>
+        <button id="bCycle">شروع چرخهٔ کشف</button>
+        <button id="bTick">تیک اجباری (همهٔ فازها)</button>
+        <button id="bPack">بسته‌بندی حالا</button>
+      </div>
+      <div class="hint" style="margin-top:6px">
+        تغییر بازهٔ آپلود بلافاصله <code>next_upload_at</code> را جابه‌جا می‌کند. برداشت متن از
+        <code>harvest_hours</code> پیروی می‌کند؛ هر دو فقط از همین پنل و با توکن admin قابل‌تغییرند.
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>خروجی کار</h2>
+    <div class="row">
+      <button id="bSeed">کاشت هدف‌های پیش‌فرض</button>
+      <button id="bPurge">پاک‌سازی منابع قدیمی (retention)</button>
+      <button id="bPurgeAll" class="danger">پاک‌سازی کامل فهرست منابع</button>
+      <button id="bCounters" class="danger">صفرکردن شمارنده‌ها</button>
+      <span class="hint">هر عملیات خطرناک یک بار تأیید می‌خواهد. شمارنده‌ها با آپلود پاک نمی‌شوند؛ فقط با دکمهٔ بالا.</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>بسته‌های ارسال</h2>
+    <div class="card scroll"><table id="tBatches"><thead><tr>
+      <th>#</th><th>وضعیت</th><th>ردیف docs</th><th>چانک</th><th>رکورد</th><th>بایت</th><th>لایه‌ها</th><th>ساخته</th><th>آپلود</th><th>پاک‌شده</th><th>یادداشت</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>منابع ثبت‌شده <span class="hint" id="sCount"></span>
+      <select id="srcState" style="margin-inline-start:8px">
+        <option value="ok">فقط تأییدشده</option>
+        <option value="all">همه</option>
+        <option value="new">در انتظار تأیید</option>
+        <option value="rejected">ردشده</option>
+        <option value="unreachable">دست‌نیافتنی</option>
+      </select>
+      <button id="bSrcReload" style="padding:3px 10px">فیلتر</button>
+    </h2>
+    <div class="card scroll"><table id="tSources"><thead><tr>
+      <th>کلید</th><th>نوع</th><th>هدف</th><th>وضعیت</th><th>خوانا</th><th>برداشت‌ها</th><th>ردیف‌ها</th><th>آماده</th><th>آخرین برداشت</th><th>برداشت بعدی</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>هدف‌ها</h2>
+    <div class="card scroll"><table id="tTargets"><thead><tr>
+      <th>کلید</th><th>برچسب</th><th>دسته</th><th>اولویت</th><th>در هر چرخه</th><th>بازهٔ برداشت</th><th>فعال</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>موتورهای جست‌وجو <span class="hint">وضعیت زنده با دکمهٔ «آزمون موتورها» به‌دست می‌آید، نه از روی حدس.</span></h2>
+    <div class="row">
+      <button id="bProbe">آزمون موتورها (از egress کلادفلر)</button>
+      <span class="hint" id="pNote"></span>
+    </div>
+    <div class="card scroll" style="margin-top:8px"><table id="tEngines"><thead><tr>
+      <th>موتور</th><th>گروه</th><th>لایه</th><th>وضعیت</th><th>نتیجه</th><th>میزبان تازه</th><th>موفق/ناموفق</th><th>خاموشی</th><th>آخرین اجرا</th><th>یادداشت</th>
+    </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>آخرین رویدادها</h2>
+    <div class="log" id="log">—</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const nf = (v) => (v == null || Number.isNaN(Number(v)) ? '—' : Number(v).toLocaleString('fa-IR'));
+  const iso = (ms) => {
+    const n = Number(ms);
+    if (!n) return '—';
+    return new Date(n).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  };
+  // صفر در فیلد «زمان برنامه‌ریزی‌شده» یعنی «هم‌اکنون باید انجام شود»، نه «هرگز»
+  const dueText = (ms, now) => (Number(ms) ? rel(ms, now) : 'اکنون');
+  const rel = (ms, now) => {
+    const n = Number(ms);
+    if (!n) return '—';
+    const d = Math.round((n - now) / 60000);
+    if (Math.abs(d) < 1) return 'هم‌اکنون';
+    const abs = Math.abs(d);
+    const txt = abs < 60 ? `${abs} دقیقه` : abs < 1440 ? `${(abs / 60).toFixed(1)} ساعت` : `${(abs / 1440).toFixed(1)} روز`;
+    return d > 0 ? `تا ${txt} دیگر` : `${txt} پیش`;
+  };
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  const srcFilter = () => (document.getElementById('srcState') || {}).value || 'ok';
+  const token = () => $('tok').value.trim() || (localStorage.getItem('qs_token') || '');
+  const headers = () => {
+    const h = { 'content-type': 'application/json' };
+    if (token()) h.authorization = `Bearer ${token()}`;
+    return h;
+  };
+  const log = [];
+  function note(msg) {
+    log.unshift(`${new Date().toISOString().slice(11, 19)} ${msg}`);
+    $('log').textContent = log.slice(0, 60).join('\n');
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, { ...opts, headers: { ...headers(), ...(opts.headers || {}) } });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { ok: false, error: `پاسخ غیرJSON (${res.status})`, text: text.slice(0, 200) }; }
+    if (!res.ok || data.ok === false) note(`خطا ${res.status} ${path}: ${data.error || '—'}`);
+    return data;
+  }
+
+  const FLOW = [
+    ['searches_run', 'پرسش جست‌وجو'],
+    ['pages_harvested', 'صفحه برداشت‌شده'],
+    ['docs_stored', 'ردیف خام ذخیره‌شده'],
+    ['docs_duplicate', 'تکراری دقیق'],
+    ['docs_near_duplicate', 'نیمه‌تکراری'],
+    ['docs_rejected_low_quality', 'ردِ کیفیت پایین'],
+    ['docs_off_target', 'خارج از هدف'],
+    ['chunks_written', 'چانک Qwen'],
+    ['rows_purged_after_upload', 'پاک‌شده پس از آپلود'],
+    ['uploads_bytes', 'بایت آپلودی'],
+    ['harvest_failed', 'برداشت ناموفق'],
+    ['sources_unreachable', 'منبع دست‌نیافتنی'],
+  ];
+
+  let state = null;
+
+  async function refresh() {
+    const [st, ex] = await Promise.all([api('/api/status'), api('/api/export/status')]);
+    if (!st.ok) return;
+    state = st;
+    $('tok').value = token();
+    localStorage.setItem('qs_token', token());
+
+    $('tVer').textContent = `v3.0.0 • schema ${st.schema}`;
+    $('tEpoch').textContent = `epoch ${st.state?.epoch ?? 1} • دور ${st.state?.round ?? 0}`;
+    $('tNext').textContent = `کشف بعدی: ${rel(st.state?.next_scan_at, st.now)}`;
+    $('tUpload').textContent = `آپلود بعدی: ${rel(st.upload?.next_upload_at, st.now)}`;
+
+    const c = st.counters || {};
+    const q = st.queue || {};
+    $('nFound').textContent = nf(c.sources_discovered);
+    $('nReg').textContent = nf(c.sources_confirmed);
+    $('nClean').textContent = nf(c.docs_ready);
+    $('nUp').textContent = nf(c.records_uploaded);
+    const ip = (q.pending_tasks || 0) + (q.sources_awaiting_verify || 0) + (q.docs_raw || 0) + (q.docs_ready_unexported || 0);
+    $('nIp').textContent = nf(ip);
+    $('ipDetail').textContent =
+      `صف کشف ${nf(q.pending_tasks)} • در انتظار تأیید ${nf(q.sources_awaiting_verify)} • خام ${nf(q.docs_raw)} • ` +
+      `آمادهٔ ارسال ${nf(q.docs_ready_unexported)} چانک ${nf(q.chunks_ready_unexported)} • ` +
+      `بستهٔ باز ${nf(q.open_batch_id || '—')} • ${st.upload?.reason || ''}`;
+
+    $('flow').innerHTML = FLOW.map(([k, label]) => {
+      const v = c[k];
+      const cls = ['harvest_failed', 'sources_unreachable', 'docs_rejected_low_quality', 'docs_off_target'].includes(k) && v > 0 ? 'warn' : '';
+      return `<div class="card stat"><div class="n" style="font-size:20px">${nf(v)}</div><div class="l">${label}</div></div>`;
+    }).join('');
+
+    const g = st.guards || {};
+    $('gOverall').textContent = g.overall === 'ok' ? '✅ امن' : g.overall === 'warning' ? '⚠️ نزدیک سقف' : '⛔ متوقف';
+    $('gOverall').className = g.overall === 'ok' ? '' : g.overall === 'warning' ? '' : '';
+    $('gReason').textContent = g.reason || '';
+    $('gItems').innerHTML = (g.items || []).map((it) => {
+      const pct = it.pct == null ? 0 : Math.max(2, Math.min(100, it.pct));
+      const cls = it.status === 'blocked' ? 'bad' : it.status === 'warning' ? 'warn' : '';
+      const used = it.used == null ? 'نامعلوم' : nf(it.used);
+      return `<div class="card"><div class="l" style="font-size:12px;color:var(--mut)">${esc(it.title)}</div>
+        <div style="font-size:16px;font-weight:700">${used} <span class="hint">/ ${nf(it.limit)} ${esc(it.unit)}</span></div>
+        <div class="bar ${cls}"><i style="width:${pct}%"></i></div>
+        <div class="hint">${esc(it.note || '')}</div></div>`;
+    }).join('');
+
+    const cfg = st.config || {};
+    $('cUpload').value = cfg.upload_hours ?? 24;
+    $('cRefresh').value = cfg.refresh_hours ?? 24;
+    $('cHarvest').value = cfg.harvest_hours ?? 24;
+    $('cRetention').value = cfg.retention_months ?? 6;
+    $('cAuto').checked = cfg.auto_enabled !== false;
+    $('cHarv').checked = cfg.harvest_enabled !== false;
+    $('cRag').checked = cfg.rag_enabled !== false;
+    $('cExp').checked = cfg.export_enabled !== false;
+
+    $('sCount').textContent = `${nf(src.counts?.total)} منبع در این نما • خوانا ${nf(src.counts?.readable)} • سایت ${nf(src.counts?.sites)} • اجتماعی ${nf(src.counts?.social)} • داخلی ${nf(src.counts?.domestic)}`;
+
+    const rows = (ex.batches || []).map((b) => `<tr>
+      <td class="num">${esc(b.id)}</td>
+      <td><span class="pill ${b.status === 'acked' ? 'ok' : b.status === 'failed' ? 'bad' : 'warn'}">${esc(b.status)}</span></td>
+      <td class="num">${nf(b.docs_rows)}</td><td class="num">${nf(b.chunks_rows)}</td>
+      <td class="num">${nf(b.records)}</td><td class="num">${nf(b.bytes)}</td>
+      <td>${esc(b.layers)}</td>
+      <td class="num">${iso(b.packed_at || b.created_at)}</td>
+      <td class="num">${iso(b.uploaded_at)}</td>
+      <td class="num">${nf(b.purged_rows)}</td>
+      <td class="hint">${esc(b.note || '')}</td></tr>`).join('');
+    $('tBatches').tBodies[0].innerHTML = rows || '<tr><td colspan="11" class="hint">هنوز بسته‌ای ساخته نشده.</td></tr>';
+
+    const src = await api(`/api/sources?state=${srcFilter()}`);
+    const list = (src.sources || []).slice(0, 40);
+    $('tSources').tBodies[0].innerHTML = list.map((s) => `<tr>
+      <td>${esc(s.key)}</td><td>${esc(s.kind || '')}</td><td>${esc((s.targets || []).join('، '))}</td>
+      <td><span class="pill ${s.state === 'ok' ? 'ok' : s.state === 'rejected' || s.state === 'unreachable' ? 'bad' : 'warn'}">${esc(s.state || 'new')}</span></td>
+      <td>${s.readable ? 'بله' : 'خیر'}</td>
+      <td class="num">${nf(s.harvest_tries)}/${nf(s.harvest_failures)}</td>
+      <td class="num">${nf(s.docs_total)}</td><td class="num">${nf(s.docs_ready)}</td>
+      <td class="num">${s.last_harvest ? esc(s.last_harvest.slice(0, 16).replace('T', ' ')) : '—'}</td>
+      <td class="num">${dueText(s.next_harvest_at, st.now)}</td></tr>`).join('')
+      || '<tr><td colspan="10" class="hint">فهرست منابع خالی است — «شروع چرخهٔ کشف» را بزنید.</td></tr>';
+
+    $('tTargets').tBodies[0].innerHTML = (st.targets || []).map((t) => `<tr>
+      <td>${esc(t.key)}</td><td>${esc(t.label)}</td><td>${esc(t.category)}</td>
+      <td class="num">${nf(t.priority)}</td><td class="num">${nf(t.per_cycle)}</td>
+      <td class="num">${nf(t.harvest_interval_hours)}h</td>
+      <td>${t.enabled ? '<span class="pill ok">فعال</span>' : '<span class="pill warn">خاموش</span>'}</td></tr>`).join('')
+      || '<tr><td colspan="7" class="hint">هدفی کاشته نشده — «کاشت هدف‌های پیش‌فرض».</td></tr>';
+
+    const eng = st.engines || [];
+    $('tEngines').tBodies[0].innerHTML = eng.map((e) => `<tr>
+      <td>${esc(e.title || e.id)}</td><td>${esc(e.group)}</td><td class="num">${esc(e.tier)}</td>
+      <td><span class="pill ${e.status === 'ok' ? 'ok' : e.status === 'cooldown' ? 'warn' : e.status === 'blocked' ? 'bad' : ''}">${esc(e.status)}</span></td>
+      <td class="num">${nf(e.last_hits)}</td><td class="num">${nf(e.sources_added)}</td>
+      <td class="num">${nf(e.ok_count)}/${nf(e.fail_count)}</td>
+      <td class="num">${e.cooldown_remaining_sec ? e.cooldown_remaining_sec + 's' : '—'}</td>
+      <td class="num">${iso(e.last_run_at)}</td>
+      <td class="hint">${esc(e.note || '')}</td></tr>`).join('');
+    const subG = (st.guards?.items || []).find((i) => i.id === 'subrequests');
+    $('pNote').textContent = `${eng.length} موتور در فهرست • آخرین تیک: ${esc((st.state?.last_tick_summary || '').slice(0, 120) || '—')} • سقف زیردرخواست تیک: ${subG ? nf(subG.used) : '—'}`;
+  }
+
+  async function act(name, path, body, method = 'POST') {
+    const btn = document.activeElement;
+    if (btn && btn.tagName === 'BUTTON') btn.disabled = true;
+    try {
+      note(`→ ${name} …`);
+      const r = await api(path, { method, body: body ? JSON.stringify(body) : undefined });
+      const extra = r.tick
+        ? `فازها: ${Object.keys(r.tick.phases || {}).join('، ')} • زیردرخواست ${r.tick.subrequests ?? '—'} • ${r.tick.guard || ''}`
+        : r.deleted != null ? `پاک‌شده ${r.deleted}`
+        : r.queued != null ? `در صف ${r.queued}`
+        : r.summary ? JSON.stringify(r.summary).slice(0, 160)
+        : r.config ? `بازهٔ آپلود ${r.config.upload_hours}h`
+        : '';
+      note(`✓ ${name} ${r.ok === false ? 'ناموفق' : 'انجام شد'} ${extra}`);
+      await refresh();
+    } catch (e) {
+      note(`✗ ${name}: ${e.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $('bRefresh').onclick = () => refresh();
+  $('bSrcReload').onclick = () => refresh();
+  $('srcState').onchange = () => refresh();
+  $('bSave').onclick = () => act('ذخٔهٔ تنظیمات', '/api/config', {
+    upload_hours: +$('cUpload').value,
+    refresh_hours: +$('cRefresh').value,
+    harvest_hours: +$('cHarvest').value,
+    retention_months: +$('cRetention').value,
+    auto_enabled: $('cAuto').checked,
+    harvest_enabled: $('cHarv').checked,
+    rag_enabled: $('cRag').checked,
+    export_enabled: $('cExp').checked,
+  });
+  $('bCycle').onclick = () => act('شروع چرخهٔ کشف', '/api/cycle/start');
+  $('bTick').onclick = () => act('تیک اجباری', '/api/scan/trigger', { force: true });
+  $('bPack').onclick = () => act('بسته‌بندی', '/api/export/pack', {});
+  $('bSeed').onclick = () => act('کاشت هدف‌ها', '/api/targets/seed', { force: false });
+  $('bUsage').onclick = () => act('خواندن مصرف', '/api/usage/refresh', {});
+  $('bProbe').onclick = () => act('آزمون موتورها', '/api/engines/probe', null, 'GET');
+  $('bPurge').onclick = () => {
+    const m = prompt('منابع قدیمی‌تر از چند ماه پاک شود؟', String($('cRetention').value || 6));
+    if (m == null) return;
+    act('پاک‌سازی قدیمی', '/api/sources/purge', { mode: 'older', months: +m });
+  };
+  $('bPurgeAll').onclick = () => {
+    if (!confirm('فهرست منابع کاملاً پاک می‌شود (شمارنده‌ها می‌مانند). ادامه می‌دهید؟')) return;
+    act('پاک‌سازی کامل', '/api/sources/purge', { mode: 'all' });
+  };
+  $('bCounters').onclick = () => {
+    if (prompt('برای صفرکردن شمارنده‌ها کلمهٔ RESET را بنویسید:') !== 'RESET') return note('لغو شد');
+    act('صفرکردن شمارنده‌ها', '/api/counters/reset', { confirm: 'RESET' });
+  };
+
+  let timer = null;
+  function schedule() {
+    clearInterval(timer);
+    if ($('auto').checked) timer = setInterval(() => refresh().catch(() => {}), 20000);
+  }
+  $('auto').onchange = () => { schedule(); note($('auto').checked ? 'تازه‌سازی خودکار: روشن' : 'تازه‌سازی خودکار: خاموش'); };
+  $('tok').oninput = () => localStorage.setItem('qs_token', $('tok').value.trim());
+
+  refresh().then(schedule).catch((e) => note(`بارگذاری ناموفق: ${e.message}`));
+})();
+</script>
+</body>
+</html>

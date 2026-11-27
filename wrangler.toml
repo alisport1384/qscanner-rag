@@ -1,0 +1,46 @@
+name = "qscanner-rag"
+main = "src/index.js"
+compatibility_date = "2026-05-01"
+
+[assets]
+directory = "./public"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "qscanner_rag"
+database_id = "d7a34b2b-b48c-48dc-9137-f0105220375b"
+
+# برای امبدینگ روی سرور (اختیاری — خط ۳ لایهٔ export فعال می‌کند) بعداً این را باز کنید:
+# [ai]
+# binding = "AI"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+# ── ریتم چرخه‌ها ─────────────────────────────────────────────
+DEFAULT_REFRESH_HOURS = "24"      # چرخهٔ کشف منابع، هر ۲۴ ساعت (قابل تغییر از پنل: ۱..۱۶۸)
+DEFAULT_UPLOAD_HOURS = "24"       # بسته‌بندی دیتاست برای آپلود به HF (قابل تغییر از پنل: ۱..۱۶۸)
+DEFAULT_RETENTION_MONTHS = "6"    # نگهداری ثبت منابع
+DEFAULT_HARVEST_HOURS = "24"      # هر منبع تأییدشده، هر چند ساعت دوباره برداشت شود
+
+# ── بودجهٔ هر تیک (زیر سقف‌های پلن رایگان کلادفلر) ───────────
+MAX_SUBREQUESTS_PER_TICK = "26"   # سقف سخت ۵۰
+SEARCH_QUERIES_PER_TICK = "3"     # پرس‌وجوی موتور جستجو
+VERIFIES_PER_TICK = "5"           # راستی‌آزمایی منبع
+HARVEST_PER_TICK = "3"            # برداشت متن از منابع تأییدشده
+RAG_DOCS_PER_TICK = "3"           # تمیزکاری + طبقه‌بندی + چانک
+FETCH_TIMEOUT_MS = "9000"
+TICK_BUDGET_MS = "120000"         # بودجهٔ wall-clock؛ سقف CPU ۱۰ms با کار کوچک در هر مرحله رعایت می‌شود
+
+# ── سقف حجم داده (برای کنترل ۵۰۰MB دیتابیس) ──────────────────
+MAX_DOC_CHARS = "16000"           # برش متن هر برداشت پیش از ذخیره
+MAX_CHUNKS_PER_DOC = "20"
+CHUNK_TARGET_CHARS = "900"        # ≈ ۴۵۰ توکن فارسی (۲٫۲ حرف/توکن)
+CHUNK_OVERLAP_CHARS = "140"       # ≈ ۶۳ توکن — حفظ مرجع ضمیر بین چانک‌ها
+CHUNK_MIN_CHARS = "200"
+MAX_PENDING_DOCS = "4000"         # پشت‌پاى پیش از آپلود؛ بالاتر از این برداشت متوقف می‌شود
+EXPORT_ROWS_PER_BATCH = "500"
+DEDUP_WINDOW = "600"              # پنجرهٔ مقایسهٔ شبه‌تکراری (نزدیک‌ترین ردیف‌ها)
+DEDUP_MIN_SIMILARITY = "0.72"     # آستانهٔ MinHash (۸_perm) برای حذف شبه‌تکراری
