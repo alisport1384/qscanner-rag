@@ -36,6 +36,10 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
+# Cloudflare با امضای مرورگرِ پیش‌فرضِ urllib مخالفت می‌کند (خطای ۱۰۱۰). یک UA
+# شناسا و بی‌ضرر بفرستید؛ با --user-agent قابل تغییر است اگر منطقه‌ای سخت‌تر بود.
+USER_AGENT = "qscanner-rag-uploader/3.0 (+https://github.com/alisport1384/qscanner-rag)"
+
 SAFE = re.compile(r"[^a-z0-9._-]+")
 LAYERS = ("raw", "clean", "rag", "train")
 
@@ -44,11 +48,11 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def api(base: str, path: str, *, token: str = "", method: str = "GET", body=None, retries: int = 3):
+def api(base: str, path: str, *, token: str = "", method: str = "GET", body=None, retries: int = 3, ua: str = USER_AGENT):
     """یک فراخوانی به Worker. پاسخ /api/export/payload متن خام NDJSON است، بقیه JSON."""
     url = base.rstrip("/") + path
     data = None
-    headers = {"accept": "application/json"}
+    headers = {"accept": "application/json", "user-agent": ua}
     if token:
         headers["authorization"] = f"Bearer {token}"
     if body is not None:
@@ -88,7 +92,7 @@ def slug(value: str, fallback: str = "misc") -> str:
     return (s or fallback)[:48]
 
 
-def fetch_batch(base: str, token: str, batch_id: int, page_limit: int):
+def fetch_batch(base: str, token: str, batch_id: int, page_limit: int, ua: str = USER_AGENT):
     """
     همهٔ صفحه‌های یک بسته. manifest خطِ آخر هر صفحه است و شمارنده‌های
     returned_* فقط به همان صفحه مربوط‌اند، پس برای کل بسته جمع می‌کنیم.
@@ -98,7 +102,7 @@ def fetch_batch(base: str, token: str, batch_id: int, page_limit: int):
     last = None
     seen_docs = seen_chunks = 0
     while True:
-        raw = api(base, f"/api/export/payload?batch={batch_id}&offset={offset}&limit={page_limit}", token=token)
+        raw = api(base, f"/api/export/payload?batch={batch_id}&offset={offset}&limit={page_limit}", token=token, ua=ua)
         parts = [p for p in raw.strip().split("\n") if p.strip()]
         if not parts:
             raise SystemExit("❌ payload خالی برگشت")
@@ -236,10 +240,11 @@ def main() -> int:
     ap.add_argument("--embed-model", default="", help="مثلاً sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
     ap.add_argument("--include-draft-train", action="store_true", help="نمونه‌های پیش‌نویس train را هم بفرست")
     ap.add_argument("--public", action="store_true", help="دیتاست عمومی (پیش‌فرض: خصوصی)")
+    ap.add_argument("--user-agent", default=USER_AGENT, help="اگر Cloudflare خطای ۱۰۱۰ داد، یک UA مرورگرگونه بدهید")
     ap.add_argument("--dry-run", action="store_true", help="بخوان و بساز، ولی آپلود/ack نکن")
     args = ap.parse_args()
 
-    st = api(args.api, "/api/export/status", token=args.token)
+    st = api(args.api, "/api/export/status", token=args.token, ua=args.user_agent)
     if not st.get("ok"):
         raise SystemExit(f"❌ /api/export/status: {st}")
     c = st.get("counters", {})
@@ -249,7 +254,7 @@ def main() -> int:
     open_batch = next((b for b in st.get("batches", []) if b.get("status") == "open"), None)
     batch_id = args.batch or (int(open_batch["id"]) if open_batch else 0)
     if not batch_id:
-        packed = api(args.api, "/api/export/pack", token=args.token, method="POST", body={"max_rows": args.limit})
+        packed = api(args.api, "/api/export/pack", token=args.token, method="POST", body={"max_rows": args.limit}, ua=args.user_agent)
         if not packed.get("batch"):
             log(f"ℹ️ چیزی برای ارسال نیست: {packed.get('reason') or st['due'].get('reason')}")
             return 0
@@ -258,7 +263,7 @@ def main() -> int:
 
     lines = []
     try:
-        lines, manifest, seen = fetch_batch(args.api, args.token, batch_id, args.limit)
+        lines, manifest, seen = fetch_batch(args.api, args.token, batch_id, args.limit, args.user_agent)
         verify(lines, manifest, seen)
 
         if args.embed_model:
@@ -287,8 +292,8 @@ def main() -> int:
 
         api(args.api, "/api/export/uploaded", token=args.token, method="POST", body={
             "batch_id": batch_id, "records": len(lines), "bytes": total_bytes, "sha256": digest, "note": url[:180],
-        })
-        acked = api(args.api, "/api/export/ack", token=args.token, method="POST", body={"batch_id": batch_id})
+        }, ua=args.user_agent)
+        acked = api(args.api, "/api/export/ack", token=args.token, method="POST", body={"batch_id": batch_id}, ua=args.user_agent)
         if not acked.get("ok"):
             raise SystemExit(f"❌ ack نشد: {acked}")
         log(f"✅ بسته تأیید شد • {acked.get('purged_rows', 0)} ردیف از D1 پاک شد • شمارنده‌ها سالم ({acked.get('counters_intact')})")
@@ -298,7 +303,7 @@ def main() -> int:
             log(f"↩️ بسته را «failed» علامت می‌زنم تا ردیف‌ها قفل نمانند… ({e})")
             try:
                 api(args.api, "/api/export/fail", token=args.token, method="POST",
-                    body={"batch_id": batch_id, "note": str(e)[:180]})
+                    body={"batch_id": batch_id, "note": str(e)[:180]}, ua=args.user_agent)
             except Exception as e2:  # noqa: BLE001
                 log(f"⚠️ /api/export/fail هم نشد: {e2} — بسته open می‌ماند (بازخوانی بی‌ضرر است)")
         raise

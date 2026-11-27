@@ -20,7 +20,7 @@
 | `src/engines.js` | ۱۶ موتور جست‌وجوی بدون‌کلید + ۷ فهرست کانال، پارس SERP، کول‌داون |
 | `src/finder.js` | کشف منبع، تأیید صفحه، چرخهٔ پرسش‌ها، آمار موتورها، پاک‌سازی retention |
 | `src/harvest.js` | برداشت متن از منابع تأییدشده (سایت + کانال‌های ارجاعی) |
-| `src/clean.js` | scrub دادهٔ حساس، حذف boilerplate، MinHash برای نیمه‌تکراری، طبقه‌بندی، کیفیت |
+| `src/clean.js` | حذف تگ/CSS/JSONِ باقی‌مانده از HTML، scrub دادهٔ حساس، حذف boilerplate و خط‌های تکراری/فقط‌تماس، MinHash برای نیمه‌تکراری، طبقه‌بندی، کیفیت |
 | `src/rag.js` | چانک‌سازی جمله‌محور، هدر استناد، تخمین توکن، نمونهٔ آموزشی |
 | `src/pipeline.js` | تبدیل ردیف خام → آماده (تابع خالص `processRawDoc` + فاز D1) |
 | `src/export.js` | بسته‌بندی، payload چهارلایه، markUploaded، ack (پاک‌سازی payload)، fail (بازکردن) |
@@ -32,6 +32,14 @@
 | `tools/dev-fixture.sql` | دادهٔ آزمایشیِ **فقط محلی** برای آزمودن مسیرِ برداشت→چانک→بسته |
 | `schema.sql` / `wipe.sql` | ساختار D1 / پاک‌سازی کامل |
 | `test/*` | ۸ فایل آزمون؛ `test/pipeline.test.js` کل مسیر واقعی را با D1 ساختگی اجرا می‌کند |
+
+**تضمین‌های پاک‌سازی متن** (`src/clean.js`، همان لحظهٔ برداشت و پیش از چانک‌سازی):
+تگ‌های HTML/PHP/JSON-escaped (حتی attribute‌های چند‌هزار‌کاراکتریِ المنتور با `<` تو‌در‌تو)،
+بلوک‌های CSS/JS، خط‌های `\uXXXX`/`\"`-آلود و آدرسِ تصویر داخل متن حذف می‌شوند؛ خطی که
+عیناً (با نرمال‌سازیِ نیم‌فاصله/فاصله‌های اضافه) تکرار شده فقط یک بار می‌ماند؛ خطی که هیچ
+حرفی ندارد و فقط شمارهٔ تماس یا برچسبِ سانسور است دور ریخته می‌شود — و هیچ‌کدام خطی مثل
+`LME copper 8,900` یا `قیمت: 25,000` یا `2026-11-27` را نمی‌خورد (آزمون ۹ در
+`test/clean.test.js` همین مرزها را قفل می‌کند).
 
 ---
 
@@ -236,6 +244,15 @@ python3 tools/hf_upload.py --repo $HF_REPO \
 python3 tools/hf_upload.py --repo $HF_REPO --include-draft-train
 ```
 
+**اگر `HTTP 403` با `Error 1010 (browser_signature_banned)` دیدید:** فیلتر Cloudflare
+روی دامنهٔ `*.workers.dev` یوزرAgent پیش‌فرض `urllib` را بلاک می‌کند (این خطا از سمت
+Worker است، نه Hugging Face). آپلودر خودش UA مشخصی می‌فرستد؛ اگر منطقه‌ای سخت‌گیرتر بود:
+
+```bash
+python3 tools/hf_upload.py --api $QS_API --token $QS_EXPORT_TOKEN --dry-run \
+  --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36"
+```
+
 دنبال‌کردنِ همان اسکریپت با cron ماشین خودتان (نه Worker) ساده‌ترین روش است:
 
 ```cron
@@ -312,6 +329,8 @@ curl -X POST $QS_API/api/labels -H "authorization: Bearer $QS_EXPORT_TOKEN" \
 | `ready: 0` ولی `docs_raw > 0` | فاز rag نخورده؛ `POST /api/scan/trigger {"phase":"rag"}` |
 | بستهٔ `open` مانده و آپلودر نکشیده | `GET /api/export/payload?batch=N` دستی؛ اگر خراب بود `POST /api/export/fail` |
 | `sources_due_harvest` صفر برای همیشه | `next_harvest_at` آینده است؛ `harvest_hours` را کوتاه کنید |
+| `403` + `error code 1010` از آپلودر | UA پیش‌فرض Python بلاک است؛ `--user-agent` (بخش ۸.۴) |
+| در خروجی، تگ HTML یا `{ … ; }` CSS دیده‌اید | نسخهٔ Worker قدیمی است؛ `npx wrangler deploy` بعد بسته را `fail` کنید، `next_harvest_at=0` بگذارید و دوباره برداشت کنید (پاک‌سازی در زمانِ برداشت است، نه زمانِ دانلود) |
 | D1 بزرگ شده | `ack` نزده‌اید (payload می‌ماند) یا `sources` بیش از حد؛ `/api/sources/purge {"mode":"older","months":6}` |
 
 ---

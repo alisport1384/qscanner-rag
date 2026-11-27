@@ -3,6 +3,8 @@ import {
   CATEGORIES,
   classifyDoc,
   docKeyOf,
+  isCodeLine,
+  stripMarkup,
   isNearDuplicate,
   prepareText,
   qualityScore,
@@ -99,5 +101,86 @@ const k1 = docKeyOf('site:ahan.com/price', 'https://ahan.com/price/', '2026-11-2
 const k2 = docKeyOf('site:ahan.com/price', 'https://www.ahan.com/price', '2026-11-27');
 assert.equal(k1, k2, 'اسلش انتهایی/www نباید کلید را عوض کند');
 assert.notEqual(k1, docKeyOf('site:ahan.com/price', 'https://ahan.com/price', '2026-11-28'));
+
+/* ── ۷) باقی‌ماندهٔ مارک‌آپ و خط کد (یافتهٔ واقعی از ahanmelal/emroozahan) ── */
+{
+  const dirty = [
+    'قیمت میلگرد امروز 25,400 تومان است.',
+    '<img referrerpolicy=origin id=jxlzfukzoeukfukz style=cursor:pointer onclick="window.open(&quot;https://logo.samandehi.ir/Verify.aspx?id=123&quot;)" border=0 height=32 width=109 alt="Samandehi">',
+    '<div class="elementor-element elementor-element-7a7574de elementor-hidden-mobile e-flex e-con-boxed e-con e-parent" data-id="7a7574de" data-element_type="widget" data-widget_type="text-editor.default">',
+    'flex: 1 1 auto; display: flex; justify-content: space-between;',
+    '.menu-item > a { color: #333333; }',
+    'قیمت تیرآهن 14 اهراز هر کیلوگرم 28 هزار تومان — تماس جهت خرید: 021-88776655',
+  ].join('\n');
+  const out = prepareText(dirty);
+  assert.ok(!/elementor|data-id|referrerpolicy|window\.open/.test(out.text), 'هیچ تگ/اسکریپتی در متن نمی‌ماند');
+  assert.ok(!/flex:|justify-content|#333333/.test(out.text), 'خط CSS دور ریخته می‌شود');
+  assert.ok(out.text.includes('25,400'), 'خط فارسیِ قیمت حفظ شد');
+  assert.ok(out.text.includes('28 هزار تومان'), 'خط دومِ فارسی هم حفظ شد');
+  // دو خطِ خالیِ حاصل از حذف تگ را collapseSpaces می‌بلعد؛ dropBoilerplate هم
+  // دو خط CSS را می‌شمارد ⇒ guarantee اصلی «محتوای خروجی» است نه شمار خط.
+  assert.ok(out.droppedLines >= 2, `خط‌های نویز شمرده شدند: ${out.droppedLines}`);
+  assert.ok(out.text.split('\n').every((l) => !/[<>{}]/.test(l) && !/;\s*$/.test(l)), 'هیچ خطِ خروجی بوِ تگ یا CSS ندارد');
+  assert.ok(isCodeLine('a { color: red; }') && !isCodeLine('قیمت: 25000'), 'تشخیص خط کد به فارسی دست نمی‌زند');
+  assert.ok(!/samandehi/.test(stripMarkup(dirty)), 'stripMarkup تنها هم کافی است');
+  // برچسبِ *بلند* (کلاس‌های elementor >۱۰۰۰ کاراکتر) و اسلشِ فرار‌شده
+  const longTag = '<div class="' + 'elementor-element '.repeat(80) + '" data-settings="{&quot;x&quot;:1}">';
+  const escapedClose = '<' + String.fromCharCode(92) + '/div>'; // <\/div>
+  const jsonNoise = String.raw`\u0642\u0648 "_id":"545175a","item_dropdown_content":"yes"`;
+  const esc = prepareText(['قیمت میلگرد 25 هزار', longTag, escapedClose, jsonNoise, 'پایان متن'].join('\n'));
+  assert.ok(!/elementor|_id|u0642/.test(esc.text), 'تگ بلند و گریزهای JSON هم پاک می‌شوند');
+  assert.ok(!esc.text.includes('div>'), 'برچسبِ بَستِ فرار‌شده هم می‌رود');
+  assert.ok(esc.text.includes('قیمت میلگرد') && esc.text.includes('پایان متن'), 'متن فارسیِ پیرامون دست‌نخورده است');
+  assert.ok(prepareText('ضخامت ورق < 2 میلی‌متر است').text.includes('< 2'), '«کوچک‌تر از» در متن واقعی بلعیده نمی‌شود');
+  // خطِ لاتینِ مفید (مثل نرخ LME) نباید به‌بهانهٔ «کد» برود
+  assert.ok(prepareText('LME copper 8,900 per tonne').text.includes('LME'), 'خط لاتینِ بی‌ساختار کد حساب نمی‌شود');
+}
+
+/* ── ۸) خط‌های تکراری درونِ یک سند (نویزِ کانال/منو؛ یافتهٔ دادهٔ واقعی) ── */
+{
+  const noisy = [
+    ...Array(4).fill('فولاد24 ، اولین و بزرگترین پل ارتباطی آهن و فولاد'),
+    'میلگرد A400 سایز 16 — 25,400 تومان',
+    'میلگرد A400 سایز 18 — 24,900 تومان',
+    ...Array(3).fill('فولاد24 ، اولین و بزرگترین پل ارتباطی آهن و فولاد'),
+    'تماس', 'تماس', 'تماس',
+  ].join('\n');
+  const out = prepareText(noisy);
+  const lines = out.text.split('\n');
+  assert.equal(lines.filter((l) => l.includes('پل ارتباطی')).length, 1, 'هدرِ تکراری یک بار می‌ماند');
+  assert.equal(lines.filter((l) => l.includes('سایز 16')).length, 1, 'سطر جدولِ یکتا دست‌نخورده است');
+  assert.ok(lines.some((l) => l.includes('سایز 18')), 'سطر جدولِ دیگر هم مانده');
+  assert.ok(out.droppedLines >= 6, `تکرارها شمرده و حذف شدند: ${out.droppedLines}`);
+  // نرمال‌سازی قبل از مقایسه: همان خط با نیم‌فاصله/يو differently باید شناسایی شود
+  const variants = ['قیمت آهن‌آلات امروز', 'قیمت آهن آلات امروز', 'قیمت آهن‌آلات امروز'].join('\n');
+  assert.equal(prepareText(variants).text.split('\n').length, 1, 'تغییرات املاییِ بی‌معنا تکرار حساب می‌شود');
+}
+
+/* ── ۹) خط‌های فقط-تماس (فوترِ پرتکرار) — و نگهبان‌های عددی ── */
+{
+  const footered = [
+    ...Array.from({ length: 6 }, (_, i) => '0912' + String(3456700 + i)),
+    '[REDACTED_PHONE]',
+    '۰۲۱-۸۸۷۷۶۶۵۵',
+    '+98 21 8844 8056',
+    'میلگرد A400 سایز 16 — 25,400 تومان',
+    'قیمت تیرآهن 14 ذوب‌آهن ۴٬۸۵۰٬۰۰۰ ریال',
+    '2026-11-27',
+    '۱۴۰۴/۰۹/۰۶',
+    'LME copper 8,900',
+    'کد کالا: 123456789',
+  ].join('\n');
+  const out = prepareText(footered);
+  const lines = out.text.split('\n');
+  assert.deepEqual(lines, [
+    'میلگرد A400 سایز 16 — 25,400 تومان',
+    'قیمت تیرآهن 14 ذوب‌آهن ۴٬۸۵۰٬۰۰۰ ریال',
+    '2026-11-27',
+    '۱۴۰۴/۰۹/۰۶',
+    'LME copper 8,900',
+    'کد کالا: 123456789',
+  ], 'فقط خطوط تماس حذف و همهٔ خطوطِ معنادار (قیمت/تاریخ/کد) ماندند');
+  assert.ok(out.droppedLines >= 9, `حذف‌ها شمرده شدند: ${out.droppedLines}`);
+}
 
 console.log('✅ clean.test.js — scrub، boilerplate، طبقه‌بندی، کیفیت، شبه‌تکراری، کلید ردیف');

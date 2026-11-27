@@ -104,16 +104,87 @@ const BOILERPLATE_LINES = [
 ];
 
 /** خطوط boilerplate و ناوبری که هیچ اطلاعات معناداری به مدل نمی‌دهند. */
+/**
+ * باقی‌ماندهٔ مارک‌آپ. parsePage تگ‌ها را برمی‌دارد، اما صفحه‌های واقعی (elementor،
+ * بنر samandehi، اسنیپت‌های فرار‌شده) گاهی `<img … onclick=…>` را به‌صورت *متن*
+ * بیرون می‌ریزند. سه پاس کافی است تا تودرتو هم باز شود.
+ */
+// بی‌کران ولی «شکلِ تگ» می‌خواهد: کلاس‌های elementor/jet-engineity >۹۰۰ کاراکتر
+// دارند و داخل attribute خودشان `<` و `>` رد می‌شود؛ هر کرانی اینجا نشتی می‌دهد.
+const MARKUP_RESIDUE_RE = /<\\?\/?[a-zA-Z!][^<>]*>/g; // `<div>` و `<\/div>` (اسلش فرار‌شده در JSON)
+
+/**
+ * خط‌های کد/CSS. ملاک تمیز: خط **فقط ASCII** باشد و شکل declaration داشته باشد.
+ * متن فارسی (حتی «قیمت: ۲۵٬۰۰۰ تومان») هرگز این شرط را ندارد، پس حفظ می‌شود.
+ */
+export function isCodeLine(line) {
+  const t = String(line || '').trim();
+  if (t.length < 4 || t.length > 400) return false;
+  if (/[\u0600-\u06FF]/.test(t)) return false; // هر خطِ دارای فارسی، خط کد نیست
+  if (/[{}]/.test(t) && /[;:]|class=|id=/.test(t)) return true;
+  // گریزهای جاوااسکریپتی/JSONِ داخل attribute که از پرچین تگ جا می‌مانند
+  if ((t.match(/\\u[0-9a-f]{4}/g) || []).length >= 3) return true;
+  if ((t.match(/\"/g) || []).length >= 6) return true;
+  if (/^(?:@media|@import|@keyframes|!\[CDATA\[)/.test(t)) return true;
+  if (/(?:function\s*\(|=>|\bvar\s+\w+\s*=|document\.|window\.|jQuery|\$\()/ .test(t)) return true;
+  if (/^[#.]?[\w-]{1,40}\s*(?::\s*[^:\n]{1,90}\s*;?)+$/.test(t)) return true; // color: red;
+  return false;
+}
+
+export function stripMarkup(text) {
+  let out = String(text || '');
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(MARKUP_RESIDUE_RE, ' ');
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * خطی که هیچ حرفی ندارد و فقط شماره/برچسبِ سانسور/نشانگانِ جداکننده است
+ * (فوترهای تکراری: هر بلوک شماره یک خط). وجود هر حرف لاتین یا فارسی
+ * خط را نگه می‌دارد، پس «LME copper 8,900» و «قیمت: ۴٬۸۵۰٬۰۰۰» در امان‌اند.
+ */
+const CONTACT_ONLY_RE =
+  /^(?:\[(?:REDACTED_[A-Z_]+|email|phone|contact)\]|[(),.:;+/\-\u2013\u2014\u060C\u066B\u066C\u06F0-\u06F9\s]|\d|\u06F0-\u06F9)+$/;
+function isContactOnlyLine(line) {
+  const raw = String(line).trim();
+  if (!raw) return false;
+  const ascii = raw.replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+  if (/\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}/.test(ascii)) return false; // تاریخ، نه شماره
+  const digits = (ascii.match(/\d/g) || []).length;
+  const hasMarker = /\[(?:REDACTED_[A-Z_]+|email|phone|contact)\]/i.test(raw);
+  if (!hasMarker && digits < 9) return false; // شمارهٔ تماس، نه عددِ تکی یا کد کالا
+  return CONTACT_ONLY_RE.test(raw);
+}
+
 export function dropBoilerplate(text) {
   const kept = [];
   let dropped = 0;
+  const seenLines = new Set();
   for (const line of String(text || '').split('\n')) {
     const t = line.trim();
+    // خطِ عیناً تکراری (هدر/پاورقی تکراریِ کانال‌ها و منوها) فقط یک بار می‌ماند:
+    // در دادهٔ واقعی ۹ از ۹ ردیف تا ۱۶ بار یک خط را تکرار می‌کردند و این
+    // هم چانک‌ها را پر می‌کرد هم مدل را به تکرار عادت می‌داد.
+    if (t.length > 12) {
+      const key = normalizeText(t).replace(/\s/g, ''); // همان نرمال‌سازیِ امضای MinHash
+      if (seenLines.has(key)) {
+        dropped++;
+        continue;
+      }
+      seenLines.add(key);
+    }
     if (t.length <= 2) {
       dropped++;
       continue;
     }
     if (BOILERPLATE_LINES.some((re) => re.test(t))) {
+      dropped++;
+      continue;
+    }
+    if (isCodeLine(t) || isContactOnlyLine(t)) {
       dropped++;
       continue;
     }
@@ -129,7 +200,7 @@ export function dropBoilerplate(text) {
 
 /** فشرده‌سازی نهایی ورودی مدل: یک خط فاصله‌ها، بدون نویز، کرانه‌مند. */
 export function prepareText(raw, { maxChars = 16000 } = {}) {
-  const collapsed = collapseSpaces(String(raw || ''));
+  const collapsed = collapseSpaces(stripMarkup(String(raw || '')));
   const { text, dropped } = dropBoilerplate(collapsed);
   const clean = collapseSpaces(text).slice(0, maxChars);
   return { text: clean, droppedLines: dropped, truncated: collapsed.length > maxChars };
