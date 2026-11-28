@@ -260,6 +260,15 @@ export async function handleApi(request, env, ctx) {
       );
     }
     const record = await getPasswordRecord(env);
+    if (!record) {
+      // رقابتِ واقعیِ KV: کلید را همین حالا نوشته‌ایم و هنوز در همهٔ POPها دیده نمی‌شود.
+      // این را «رمزِ غلط» جا نزنیم (نه شمارشِ تلاش، نه پیامِ گمراه‌کننده).
+      return json(
+        { ok: false, error: 'رکوردِ رمز هنوز از این منطقه دیده نشد؛ چند ثانیه دیگر دوباره امتحان کنید', retry_after_s: 10 },
+        409,
+        { 'retry-after': '10' }
+      );
+    }
     const good = await verifyPasswordRecord(record, String(body.password ?? ''));
     if (!good) {
       const n = await noteFailedLogin(env, request);
@@ -620,7 +629,7 @@ function defaultStateFor(now, hours) {
     last_cycle_started_at: 0,
     last_cycle_finished_at: 0,
     next_scan_at: now + (hours || 24) * 3600_000,
-    next_upload_at: now,
+    next_upload_at: 0, // ببین src/finder.js — صفر یعنی «بلافاصله آمادهٔ اولین بسته»
     last_upload_at: 0,
     last_tick_at: now,
     last_tick_summary: 'بازنشانی شد',

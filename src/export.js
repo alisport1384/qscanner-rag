@@ -38,6 +38,10 @@ export async function dueUpload(env, { now = Date.now() } = {}) {
   const ready = await env.DB.prepare(`SELECT COUNT(*) AS c FROM docs WHERE status = 'ready' AND batch_id = 0`).first();
   const c = Number(ready?.c || 0);
   if (!c) return { due: false, reason: 'ردیف آماده‌ای برای ارسال نیست', ready: 0 };
+  if (!next) {
+    // اولین بستهٔ تاریخچه: ریتم هنوز شروع نشده — معطلِ هیچ تایمری نباش
+    return { due: true, reason: 'رسیده (اولین بسته — ریتم بعد از اولین تأیید شروع می‌شود)', ready: c, next_upload_at: 0 };
+  }
   return { due: now >= next, reason: now >= next ? 'رسیده' : `${Math.ceil((next - now) / 60000)} دقیقه تا بسته‌بندی بعدی`, ready: c, next_upload_at: next };
 }
 

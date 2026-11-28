@@ -75,7 +75,9 @@ assert.ok(tasks.every((t) => typeof t.target_key === 'string'));
 const st1 = await getState(env);
 assert.equal(st1.active, true);
 assert.ok(st1.next_scan_at > NOW, 'چرخهٔ بعدی زمان‌بندی شد');
-assert.ok(st1.next_upload_at >= NOW, 'زمان‌بندی آپلود هم ثبت شد');
+// قراردادِ تازه (و دلیلِ رفعِ تستِ ساعتی-شونده): ریتم با «۰» یعنی هنوز شروع نشده،
+// پس اولین بسته به‌محضِ آماده‌شدنِ ردیف چیده می‌شود — نه «اکنون» که از Date.now() بیاید.
+assert.equal(Number(st1.next_upload_at), 0, 'ریتم آپلود شروع نشده = ۰ (بدونِ ساعتِ پنهان)');
 
 /* ───────── ۲) کشف + راستی‌آزمایی ───────── */
 const budget = { used: 0, cap: 26 };

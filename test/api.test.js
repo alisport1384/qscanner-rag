@@ -167,10 +167,18 @@ const badTok = await call(env, '/api/config', { method: 'POST', token: 'wrong', 
 assert.equal(badTok.status, 401);
 
 const beforeState = status.data.state;
+const t0 = Date.now();
 const saved = await json(env, '/api/config', { method: 'POST', token: 'secret-panel', body: { upload_hours: 6 } });
 assert.equal(saved.data.ok, true);
 assert.equal(saved.data.config.upload_hours, 6, 'بازهٔ آپلود از پنل تغییر می‌کند');
-assert.ok(saved.data.state.next_upload_at < beforeState.next_upload_at + 24 * 3600_000 + 1, 'next_upload_at جابه‌جا شد');
+// قراردادِ زمان‌بندی: روی نصبِ نو `next_upload_at` صفر است («ریتم هنوز شروع نشده، به‌محضِ
+// آماده‌شدنِ ردیف بسته بچین») و بعد از تغییرِ بازه = اکنون + بازه. هیچ Date.now() پنهانی در
+// حالتِ پیش‌فرض نیست — همین باعث می‌شد تستِ خط‌لوله با گذشت ساعتِ روز سبز/قرمز شود.
+assert.equal(Number(beforeState.next_upload_at), 0, 'نصبِ نو: ریتم شروع نشده (۰، نه ساعتِ دیوار)');
+const dueAfter = Number(saved.data.state.next_upload_at);
+const want = t0 + 6 * 3600_000;
+assert.ok(dueAfter >= want - 120_000 && dueAfter <= want + 120_000,
+  `زمانِ بعدی ≈ اکنون+۶ ساعت (اختلاف ${Math.round((dueAfter - want) / 1000)}s)`);
 // مقدار خارج از بازه «کلیپ» می‌شود (همان قرارداد بقیهٔ کلیدهای تنظیمات) — نه اینکه دادهٔ
 // بی‌معنا در D1 بنشیند؛ پس پنل می‌تواند هر عددی بفرستد و نتیجه قانونی می‌ماند.
 const clamped = await json(env, '/api/config', { method: 'POST', token: 'secret-panel', body: { upload_hours: 0, retention_months: 999, refresh_hours: 9999 } });

@@ -289,6 +289,39 @@ async function seedPipeline(env) {
   assert.equal((await text(env, '/api/login', { method: 'POST', ip: '203.0.113.99', body: { password: PW } })).status, 200, 'IPِ دیگر آزاد است');
 }
 
+// ── ۴.۵) رقابتِ نوشتنِ رمز روی KV: ۴۰۹ و بدونِ شمردنِ تلاش ──────────────
+{
+  const kv = makeKV();
+  await kv.put(KV_KEY, await hashPassword(PW));
+  let blind = false; // شبیه‌سازیِ POPی که کلیدِ تازه را هنوز در کشِ «نیست» دارد
+  let seen = 0;
+  const env = makeEnv({
+    ADMIN_TOKEN: ADMIN,
+    ASSETS,
+    PANEL_KV: {
+      async get(k) {
+        if (!blind) return await kv.get(k);
+        seen++;
+        return seen === 1 ? await kv.get(k) : null; // اولین خواندنِ هر درخواست ببیند، دومی نه
+      },
+      put: (k, v) => kv.put(k, v),
+      delete: (k) => kv.delete(k),
+    },
+  });
+  assert.equal((await data(env, '/api/access', { token: ADMIN })).data.enabled, true, 'قفل روشن است');
+  blind = true;
+  const r = await text(env, '/api/login', { method: 'POST', body: { password: PW } });
+  assert.equal(r.status, 409, `رمزِ درست ولی رکوردِ ناپدید → ۴۰۹ (نه ۴۰۱): ${r.status}`);
+  const body = JSON.parse(r.body);
+  assert.match(body.error, /دیده نشد/, 'پیام می‌گوید چند لحظه دیگر');
+  assert.equal(body.retry_after_s, 10);
+  assert.equal(r.headers.get('retry-after'), '10', 'Retry-After هم هست');
+  assert.equal(await env.DB.prepare(`SELECT value FROM meta WHERE key='login_fail_203.0.113.7'`).first(), null, 'تلاشِ ناموفق شمرده نمی‌شود');
+  // و بعد از انتشارِ کامل، همان درخواست عادی کار می‌کند
+  blind = false;
+  assert.equal((await text(env, '/api/login', { method: 'POST', body: { password: PW } })).status, 200, 'پس از دیدنِ رکورد، ورود درست کار می‌کند');
+}
+
 // ── ۵) بدون KV هم کار می‌کند (ذخیره در D1) ──────────────────────────────
 {
   const env = makeEnv({ ADMIN_TOKEN: ADMIN, ASSETS });

@@ -93,7 +93,10 @@ export function defaultState(now = Date.now(), refreshHours = 24) {
     last_cycle_started_at: 0,
     last_cycle_finished_at: 0,
     next_scan_at: now + refreshHours * 3600_000,
-    next_upload_at: now,
+    // صفر = «هنوز هیچ ریتمی شروع نشده»: به‌محضِ آماده‌شدنِ ردیف، اولین بسته چیده می‌شود.
+    // (قبل‌تر `now` بود که یعنی «همین حالا» — ولی چون هر بار با ساعتِ واقعی ساخته می‌شد،
+    // هر محاسبهٔ زمان‌بندی به Date.now()ِ پنهان وابسته می‌شد و تست‌ها ساعتی سبز/قرمز می‌شدند.)
+    next_upload_at: 0,
     last_upload_at: 0,
     last_tick_at: 0,
     last_tick_summary: 'آمادهٔ شروع اولین چرخه',
