@@ -198,7 +198,7 @@
       <span id="autoNote"></span>
     </p>
     <div class="card scroll"><table id="tBatches"><thead><tr>
-      <th>#</th><th>وضعیت</th><th>ردیف docs</th><th>چانک</th><th>رکورد</th><th>بایت</th><th>لایه‌ها</th><th>ساخته</th><th>آپلود</th><th>پاک‌شده</th><th>یادداشت</th>
+      <th>#</th><th>وضعیت</th><th>ردیف docs</th><th>چانک</th><th>رکوردِ HF</th><th>بایت</th><th>لایه‌ها</th><th>ساخته</th><th>آپلود</th><th>پاک‌شده</th><th>یادداشت</th>
     </tr></thead><tbody></tbody></table></div>
   </section>
 
@@ -368,7 +368,7 @@
       <td class="num">${esc(b.id)}</td>
       <td><span class="pill ${b.status === 'acked' ? 'ok' : b.status === 'failed' ? 'bad' : 'warn'}">${esc(b.status)}</span></td>
       <td class="num">${nf(b.docs_rows)}</td><td class="num">${nf(b.chunks_rows)}</td>
-      <td class="num">${nf(b.records)}</td><td class="num">${nf(b.bytes)}</td>
+      <td class="num">${b.records ? nf(b.records) : '<span class="hint">پس از آپلود</span>'}</td><td class="num">${nf(b.bytes)}</td>
       <td>${esc(b.layers)}</td>
       <td class="num">${iso(b.packed_at || b.created_at)}</td>
       <td class="num">${iso(b.uploaded_at)}</td>

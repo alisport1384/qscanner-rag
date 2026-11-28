@@ -199,12 +199,54 @@ export async function listTargets(env, { enabledOnly = false } = {}) {
   const rows = (await env.DB.prepare(sql).all()).results || [];
   return rows.map((r) => ({
     ...r,
-    keywords: parseJsonSafe(r.keywords, []),
-    synonyms: parseJsonSafe(r.synonyms, []),
-    negatives: parseJsonSafe(r.negatives, []),
-    parts: parseJsonSafe(r.parts, [0, 1, 2]),
+    keywords: parseTargetList(r.keywords),
+    synonyms: parseTargetList(r.synonyms),
+    negatives: parseTargetList(r.negatives),
+    parts: parseTargetParts(r.parts),
     enabled: Number(r.enabled || 0),
   }));
+}
+
+/**
+ * شکلِ ذخیرهٔ لیست‌هایِ هدف در D1: **JSON**. (کاماً با `,` جداسازی‌کردن یک بار کل کشف را فلج کرد:
+ * `tools/seed-targets.mjs` رشته می‌نوشت و `listTargets` با JSON می‌خواند → `keywords: []`،
+ * یعنی پرسش‌ها فقط از برچسب ساخته می‌شدند و `negatives` تهی → هیچ فیلتری کار نمی‌کرد.)
+ * پس همِ CLI و همِ worker باید از همین دو تابع رد شوند، و خواننده هم رشتهٔ قدیمی را تحمل می‌کند.
+ */
+export function serializeTargetList(value) {
+  // عدد باید عدد بماند (`parts`)؛ وگرنه `parts.includes(0)` روی ['0'] دروغ می‌گوید و
+  // کل پرسش‌های یک هدف بی‌سروصدا صفر می‌شود.
+  const one = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : String(x ?? '').trim());
+  const arr = Array.isArray(value)
+    ? value.map(one).filter((x) => x !== '' && x != null)
+    : String(value ?? '')
+        .split(/[,،\n]+/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+  return JSON.stringify(arr.slice(0, 40));
+}
+
+/** parts همیشه عددِ 0/1/2 است (ترجیحِ partsِ کهنهٔ رشته‌ای هم همین‌جا انجام می‌شود). */
+export function parseTargetParts(value) {
+  const list = parseTargetList(value, []).map((x) => Number(x)).filter((x) => [0, 1, 2].includes(x));
+  return list.length ? [...new Set(list)] : [0, 1, 2];
+}
+
+/** JSONِ تازه، یا رشتهٔ کهنهٔ کاماجدا (مهاجرتِ بی‌دخالتِ دادهٔ موجود). */
+export function parseTargetList(value, fallback = []) {
+  if (value == null || value === '') return [...fallback];
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'object') return [...fallback];
+  const txt = String(value).trim();
+  if (txt.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(txt);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      /* به پایین می‌افتد */
+    }
+  }
+  return txt.split(/[,،]+/).map((x) => x.trim()).filter(Boolean);
 }
 
 export async function upsertTarget(env, t, now = Date.now()) {
@@ -221,8 +263,8 @@ export async function upsertTarget(env, t, now = Date.now()) {
        enabled = excluded.enabled, updated_at = excluded.updated_at`
   )
     .bind(
-      t.key, t.label, JSON.stringify(t.keywords || []), JSON.stringify(t.synonyms || []),
-      JSON.stringify(t.negatives || []), JSON.stringify(t.parts || [0, 1, 2]), t.category || 'industrial',
+      t.key, t.label, serializeTargetList(t.keywords), serializeTargetList(t.synonyms),
+      serializeTargetList(t.negatives), serializeTargetList(t.parts.length ? t.parts : [0, 1, 2]), t.category || 'industrial',
       t.per_cycle || 2, t.priority ?? 50, t.harvest_interval_hours || 24,
       Number(t.enabled ?? 1) ? 1 : 0, now
     )
@@ -230,11 +272,19 @@ export async function upsertTarget(env, t, now = Date.now()) {
 }
 
 export async function ensureSeedTargets(env, { now = Date.now(), force = false, seedTargets, normalizeTarget } = {}) {
-  const row = await env.DB.prepare(`SELECT 1 AS ok FROM targets LIMIT 1`).first();
-  if (row && !force) return { seeded: 0 };
   const list = (seedTargets ? seedTargets(now) : []).map((t) => (normalizeTarget ? normalizeTarget(t) : t));
-  for (const t of list) await upsertTarget(env, { ...t, key: t.key }, now);
-  return { seeded: list.length };
+  if (!list.length) return { seeded: 0, repaired: 0 };
+  const rows = (await env.DB.prepare(`SELECT key, keywords FROM targets`).all().catch(() => null))?.results || [];
+  if (!rows.length) {
+    for (const t of list) await upsertTarget(env, { ...t, key: t.key }, now);
+    return { seeded: list.length, repaired: 0 };
+  }
+  // ردیفی که `keywords`ش خالی/رشتهٔ کهنهٔ بی‌فایده است عملاً کور است؛ همان‌ها را درست می‌کنیم.
+  const crippled = new Set(rows.filter((r) => parseTargetList(r.keywords).length === 0).map((r) => String(r.key)));
+  if (!force && !crippled.size) return { seeded: 0, repaired: 0 };
+  const wanted = force ? list : list.filter((t) => crippled.has(String(t.key)));
+  for (const t of wanted) await upsertTarget(env, { ...t, key: t.key }, now);
+  return { seeded: force ? list.length : 0, repaired: wanted.length, repaired_keys: wanted.map((t) => t.key) };
 }
 
 /* ─────────────────────────── ردیف‌های داده ─────────────────────────── */

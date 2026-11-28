@@ -87,6 +87,12 @@ cron */5 ──►│ runTick: search → harvest → rag → export → idle (�
 | `labels` | برچسبِ انسانی | `doc_id` • `verdict` • `category` • `answer` • `note` • `reviewer` |
 | `export_batches` | بسته‌های ارسال | `status` • `records` • `docs_rows` • `chunks_rows` • `bytes` • `sha256` • `layers` • `packed_at` • `uploaded_at` • `acked_at` • `purged_rows` • `note` |
 
+معنایِ ستون‌هایِ بسته که معمولاً اشتباه خوانده می‌شوند: `docs_rows`/`chunks_rows` = چیزی که **چیده
+شده** (از `packBatch`)، `records` = چیزی که **واقعاً روی HF نشسته** (فقط `markUploaded` آن را پر می‌کند)،
+`bytes` در زمانِ بسته‌بندی برآوردِ حجمِ ردیف‌هاست و بعد از آپلود با حجمِ واقعیِ payload یکی می‌شود.
+پس «بستهٔ باز با `records: 0`» خطا نیست؛ یعنی هنوز کسی آن را نبرده — پنل هم به‌جای صفر، «پس از
+آپلود» نشان می‌دهد تا با «بستهٔ خالی» اشتباه نشود.
+
 قاعدهٔ طلایی: `docs.batch_id` / `chunks.batch_id` **قفلِ بسته** است. تا یک ردیف در بستهٔ `open`/`uploaded`
 است به بستهٔ دیگری نمی‌رود؛ با `failBatch` آزاد می‌شود (§۱۶.۴). جدولِ `sources` ستونِ `last_error` ندارد
 و خطا در `note` می‌نشیند؛ `export_batches` هم ستونِ `state` ندارد و نامِ درست `status` است.
@@ -95,19 +101,19 @@ cron */5 ──►│ runTick: search → harvest → rag → export → idle (�
 
 | # | فاز | تابع (فایل) | ورودی ← خروجی | سقفِ هر تیک (var) |
 |---|---|---|---|---|
-| ۱ | کشف | `runDiscoverySlice` (finder.js) | `search_tasks` → نتایجِ موتور → `sources` با `state='new'` | `SEARCH_QUERIES_PER_TICK=3` |
-| ۲ | راستی‌آزمایی | `judgePage` (verifier.js) + `isDirectoryHost`/`classifyLink` | خواندنِ یک صفحهٔ نمونه → `state='ok'` یا `rejected` | `VERIFIES_PER_TICK=5` |
-| ۳ | برداشت | `runHarvestSlice` (harvest.js) | HTML → `page.text` + `raw_head` → `docs` با `status='raw'` | `HARVEST_PER_TICK=3` • timeout `FETCH_TIMEOUT_MS=9000` |
-| ۴ | پاک‌سازی/طبقه‌بندی | `processRawDoc` (pipeline.js) | `scrub` → `classifyDoc` → `qualityScore` → `ready` / `rejected` / `duplicate` | `RAG_DOCS_PER_TICK=3` • آستانه `MIN_READY_QUALITY=0.34` |
-| ۵ | قطعه‌بندی | `runRagSlice` → `chunkText`/`chunkRecord` (rag.js) | `chunks` تازه + کلیدها در `meta` | همان `RAG_DOCS_PER_TICK=3` |
+| ۱ | کشف | `runDiscoverySlice` (finder.js) | `search_tasks` → نتایجِ موتور → `sources` با `state='new'` | `SEARCH_QUERIES_PER_TICK=5` |
+| ۲ | راستی‌آزمایی | `judgePage` (verifier.js) + `isDirectoryHost`/`classifyLink` | خواندنِ یک صفحهٔ نمونه → `state='ok'` یا `rejected` | `VERIFIES_PER_TICK=8` |
+| ۳ | برداشت | `runHarvestSlice` (harvest.js) | HTML → `page.text` + `raw_head` → `docs` با `status='raw'` | `HARVEST_PER_TICK=6` • timeout `FETCH_TIMEOUT_MS=9000` |
+| ۴ | پاک‌سازی/طبقه‌بندی | `processRawDoc` (pipeline.js) | `scrub` → `classifyDoc` → `qualityScore` → `ready` / `rejected` / `duplicate` | `RAG_DOCS_PER_TICK=5` • آستانه `MIN_READY_QUALITY=0.34` |
+| ۵ | قطعه‌بندی | `runRagSlice` → `chunkText`/`chunkRecord` (rag.js) | `chunks` تازه + کلیدها در `meta` | همان `RAG_DOCS_PER_TICK=5` |
 | ۶ | بسته‌بندی | `packBatch` (export.js) | `batch_id=0 AND status='ready'` → بستهٔ `open` | `EXPORT_ROWS_PER_BATCH=500` • فقط اگر `dueUpload` |
 | ۷ | سروِ payload | `batchPayload` (export.js) | NDJSON صفحه‌ای (`offset`، `limit ≤ 1000`) + manifest | — |
 | ۸ | ارسال | `upload_to_hf` (tools/hf_upload.py) | payload → JSONL در `hf-staging/<batch>/` → `upload_folder` | ۳ تلاش با backoff |
 | ۹ | تأییدِ راه دور | `check_remote` (همان فایل) | مقایسهٔ اندازه/تعداد با `https://huggingface.co/api/datasets/<repo>/tree/main?recursive=true` | — |
 | ۱۰ | ack | `ackBatch` (export.js) | `status='acked'` + پاک‌شدنِ ردیف‌ها + شمارنده‌ها (`records_uploaded` و…) | — |
 
-`runTick` (tick.js) یک فاز را در هر تیک انجام می‌دهد و با `TICK_BUDGET_MS=120000` یا
-`MAX_SUBREQUESTS_PER_TICK=26` متوقف می‌شود؛ خلاصه در `meta.scanner_state.last_tick_summary` می‌نشیند
+`runTick` (tick.js) یک فاز را در هر تیک انجام می‌دهد و با `TICK_BUDGET_MS=180000` یا
+`MAX_SUBREQUESTS_PER_TICK=40` متوقف می‌شود؛ خلاصه در `meta.scanner_state.last_tick_summary` می‌نشیند
 و پنل همان را نشان می‌دهد. `TICK_PHASES` ترتیبِ فازها را ثابت می‌کند.
 
 ## ۶) پاک‌سازی — چرا و چطور
@@ -181,6 +187,19 @@ cron */5 ──►│ runTick: search → harvest → rag → export → idle (�
 | ریتمِ دستی | `POST /api/config {"upload_hours":N}` • ورودیِ `upload_hours` در `workflow_dispatch` | ۱..۱۶۸ ساعت |
 | فوری | «بسته‌بندی حالا» (`POST /api/export/pack`) • `mode=one` با `batch=<id>` | بدونِ منت‌ماندنِ ریتم |
 | پیش‌نمایش | `mode=dry` • `python3 tools/hf_upload.py --dry-run` | چیزی منتشر/پاک نمی‌شود |
+
+**دامِ «var را عوض کردم، اثر نکرد»:** `getConfig` اول `meta.scanner_state`/`scanner_config` را
+می‌خواند و varها فقط **پیش‌فرضِ نصبِ تازه**اند. یعنی بعدِ هر تغییرِ `DEFAULT_REFRESH_HOURS` یا
+`DEFAULT_HARVEST_HOURS` در `wrangler.toml`، برای سرویسِ در حال اجرا باید `POST /api/config` زد (یا
+فیلدهایِ «ریتم کشف»/«ریتم برداشت» در پنل). مقادیرِ امروزِ کانفیگِ زنده: `refresh_hours=24` و
+`harvest_hours=24` که به `refresh_hours=8` و `harvest_hours=12` می‌رسند (بخشِ ۲۰).
+
+**بودجهٔ هر تیک (سنجیده با `test/budget.test.js`):** بدترین حالتِ درخواستِ خروجی
+`SEARCH_QUERIES_PER_TICK×2 + VERIFIES_PER_TICK + HARVEST_PER_TICK = 5×2 + 8 + 6 = 24` از
+`MAX_SUBREQUESTS_PER_TICK=40` (سقفِ سختِ پلن ۵۰) — و برآوردِ نوشتنِ روزانه ≈ ۲۱K ردیف از
+نگهبانِ ۸۲K. اگر عددی را در `wrangler.toml` عوض کردی و از `clampEnvInt` بیرون بود، **بی‌سروصدا
+کلیپ می‌شود**؛ همان تست این را قرمز می‌کند (مثالِ نقضِ تزریق‌شده: اگر `SEARCH_QUERIES_PER_TICK` را ۹ بگذاری،
+خطا می‌دهد که «به ۶ کلیپ می‌شود»).
 
 دو قاعدهٔ ظریف که با خون نوشته شده‌اند:
 
@@ -308,7 +327,7 @@ npx wrangler kv key list --binding PANEL_KV --remote                      # چه
 | `panel.gate` | قفل روشن است و کجا ذخیره شده | زرد: هرکس آدرس را بداند پنل را می‌بیند |
 | `cron.alive` | تازگیِ `last_tick_at` (> ۲۰ دقیقه = قرمز) | کرون خوابیده / trigger نرفته |
 | `guards` | سقف‌های §۱۹ | نزدیکیِ ۴۲۰MB یا ۸۲K نوشتن |
-| `engines` | آماده/کول‌داون/بلاکِ موتورها | بلاکِ گسترده → کشف کند می‌شود |
+| `engines` | آماده/کول‌داون/بلاکِ موتورها (۲۳ ثبت‌شده، ۲۲ فعال) | بلاکِ گسترده → کشف کند می‌شود |
 | `cadence` | `upload_hours` و فاصله تا بستهٔ بعدی | ریتمِ دست‌کاری‌شده |
 | `upload.loop` | بستهٔ `open` بیش از `STALL_HOURS=24` | Actions خوابیده یا توکن مرده — با دو دستورِ راه‌حل |
 | `upload.last_failure` | آخرین بستهٔ `failed`؛ اگر بستهٔ موفقی **بعد از** آن ack شده باشد سبزِ «بازیابی شد» است | خطایِ بی‌پاسخ (هنوز بستهٔ موفقی پس از آن نرفته) = زرد |
@@ -440,7 +459,7 @@ npx wrangler d1 execute qscanner_rag --remote --command "SELECT status, COUNT(*)
 
 ## ۱۸) تست‌ها
 
-`npm test` = ۹ فایل روی ماکِ D1ِ کوچک (`test/_d1.js` که SQLِ مصرفی را خودش تفسیر می‌کند؛ شبکه‌ای زده
+`npm test` = ۱۰ فایل روی ماکِ D1ِ کوچک (`test/_d1.js` که SQLِ مصرفی را خودش تفسیر می‌کند؛ شبکه‌ای زده
 نمی‌شود و `globalThis.fetch` استاب می‌شود):
 
 `util` (نرمال‌سازی/توکن/هش) • `targets` (هدف، چرخشِ پرسش، ردِ اقلامِ غیرصنعتی) • `engines` (ثبتِ
@@ -466,7 +485,7 @@ npx wrangler d1 execute qscanner_rag --remote --command "SELECT status, COUNT(*)
 | خواندنِ D1 در روز | ۵٬۰۰۰٬۰۰۰ ردیف | ۴٬۲۰۰٬۰۰۰ | توقفِ تیکِ سنگین |
 | نوشتنِ D1 در روز | ۱۰۰٬۰۰۰ ردیف | ۸۲٬۰۰۰ | توقفِ برداشت/چانک |
 | درخواستِ Worker در روز | ۱۰۰٬۰۰۰ | ۸۵٬۰۰۰ | توقفِ کرون |
-| زیردرخواست در هر invocation | ۵۰ | ۲۶ (`MAX_SUBREQUESTS_PER_TICK=26`) | کار بین تیک‌ها تقسیم می‌شود |
+| زیردرخواست در هر invocation | ۵۰ | ۴۰ (`MAX_SUBREQUESTS_PER_TICK=40`) | کار بین تیک‌ها تقسیم می‌شود |
 | CPU در هر invocation | ۱۰ ms | ۱۰ ms | کارِ خرد در هر فاز (به همین دلیل KDF سنگین اینجا نمی‌گنجد) |
 | Cron | ۵ | ۱ مصرفی (`*/5`) | — |
 | پشت‌پایِ ارسال | — | `MAX_PENDING_DOCS=4000` | بالای سقف برداشت می‌ایستد تا آپلود جلو بیفتد |
@@ -505,6 +524,11 @@ _ساخته‌شده: ۲۰۲۶-۱۱-۲۸ ۱۰:۵۵ UTC_
   «بازیابی» (§۱۴) پس از دیپلویِ این نسخه خودش سبز می‌شود، چون #۵ تا #۷ بعد از آن تأیید شده‌اند.
 - سندِ تبلیغیِ «بله» هنوز در `price_list` است → `POST /api/labels {"verdict":"reject","note":"تبلیغ اپ"}`.
 - سهمِ `train` از برچسبِ انسانی (`labels`) رشد می‌کند؛ `train_auto_draft` فعلاً پیش‌نویسِ خودکار است.
+- بعدِ دیپلویِ این نسخه: یک `POST /api/config {"refresh_hours":8,"harvest_hours":12}` لازم است
+  (varها فقط پیش‌فرض‌اند) تا ریتمِ تازه روی همین سرویسِ جاری هم بنشیند.
+- `tools/seed-targets.mjs` تا این نسخه `keywords` را با «,» می‌نوشت و `listTargets` با JSON
+  می‌خواند → `keywords: []`، یعنی بدونِ negatives/synonyms. رفت‌وبرگشت حالا در
+  `test/targets.test.js` قفل شده و `ensureSeedTargets` ردیف‌هایِ لنگ را **خودکار** ترمیم می‌کند.
 - پنل روی originِ خودش قفل است؛ اگر بخواهی روی میزبانِ دیگری (مثلاً یک Space خصوصی) بچرخد، باید
   `BASE` پذیرا شود (امروز `/api/*` نسبی است).
 - اگر خواستی دادهٔ خام هم بایگانی شود: خروجیِ ماهانهٔ `raw` به یک مخزنِ خصوصیِ جدا — نه به این صف.
@@ -512,3 +536,21 @@ _ساخته‌شده: ۲۰۲۶-۱۱-۲۸ ۱۰:۵۵ UTC_
 ---
 
 *این سند با `tools/check_docs.py check` سنجیده می‌شود؛ `--status` هم بخشِ §۲۰ را از API بازتولید می‌کند.*
+
+## ۲۲) قراردادِ کاریِ این پروژه (دستورِ همیشگیِ مالک)
+
+۱. **بعد از هر دورهٔ فعالیت، دابل‌چکِ باگ**: یعنی اجرایِ باتریِ کامل روی همان چیزی که عوض شده —
+   `npm test` (۱۰ فایل) • `npm run docs:check` • `python3 -m py_compile tools/*.py` •
+   `node --check` روی فایل‌های دست‌خورده • پارسِ اسکریپتِ پنل • و برای هر چیزی که پلتفرم را لمس
+   می‌کند: `npx wrangler dev --local` + `curl /` (ماک، `env.ASSETS` و کشِ KV را بازتولید نمی‌کند).
+۲. **هر پرسش با مثالِ نقض جواب داده می‌شود**: یک ورودی که ادعا را می‌شکند نشان بده؛ اگر چنین ورودی‌ای
+   پیدا نشد، همان را بنویس («ندارد») و ادامه بده. مثال‌هایِ نقضِ ثبت‌شده در این مخزن: `startpage`
+   (HTTP ۲۰۰ با صفرِ نتیجه)، رکوردِ PBKDF2 با ۱۵۰K تکرار (کار می‌کند در node، می‌شکند در workerd)،
+   رشتهٔ ماسک‌شده با `…` (کپی‌شدنِ توکن)، و `keywords.join(',')` (کشف زنده می‌ماند ولی شمارنده‌ها
+   سالم به نظر می‌رسند).
+۳. **هیچ سنجه‌ای بدونِ آزمونِ منفی قبول نیست**: برای هر check تازه، نقص را تزریق کن و قرمز شدنش را
+   ببین (این قرارداد، سه باگِ واقعی را همین امروز بیرون کشید).
+۴. رازها هرگز در مخزن/لاگ/تاریخچهٔ چت؛ فایلِ موقتِ رازدار با `umask 077` و بعد از کار پاک می‌شود.
+۵. داده در زمانِ ذخیره سانسور نمی‌شود؛ سانسور در لبهٔ انتشار است (§۶).
+
+---

@@ -30,6 +30,9 @@ const off = SEARCH_PROVIDERS.filter((p) => p.tier === 3);
 assert.ok(off.length >= 1 && off.every((p) => p.enabled === false), 'tier 3 باید پیش‌فرض خاموش باشد');
 assert.ok(activeProviders(SEARCH_PROVIDERS).every((p) => p.enabled !== false));
 assert.ok(activeProviders(SEARCH_PROVIDERS).length === SEARCH_PROVIDERS.length - off.length);
+// موتورهای سنجیده‌شده باید فعال باشند (metager) و مثالِ نقضِ «۲۰۰ با صفر نتیجه» خاموش (startpage)
+assert.equal(SEARCH_PROVIDERS.find((p) => p.id === 'metager')?.enabled, undefined, 'metager اندازه‌گیری شد → tier 2 و فعال');
+assert.equal(SEARCH_PROVIDERS.find((p) => p.id === 'startpage')?.enabled, false, 'startpage = صفحهٔ رضایت با صفر نتیجه → خاموش');
 
 for (const p of ALL_PROVIDERS) {
   const url = p.buildUrl('قیمت میلگرد امروز');
@@ -184,6 +187,40 @@ assert.equal(stripTags('<b>قیمت</b> &nbsp;میلگرد'), 'قیمت میلگ
   const e2 = (empty.engines || empty.results || [])[0];
   assert.equal(e2.results, 0);
   assert.match(e2.note, /برداشت صفر|هیچ نتیجه/);
+}
+
+
+/* ── میزبانِ خودِ موتور نباید «نتیجه» حساب شود (سنجهٔ ساختاری، نه فهرستِ دستی) ── */
+{
+  const html = [
+    '<a href="https://about.qwant.com/privacy">دربارهٔ ما</a>',
+    '<a href="https://account.brave.com/signin">ورود</a>',
+    '<a href="https://gitlab.metager.de/issues">باگ</a>',
+    '<a href="https://mychannels.ir/c/ahan">فهرست</a>',
+    '<a href="https://www.tgju.org/price/iron">قیمت میلگرد</a>',
+    '<a href="https://ahanonline.com/news/1">لیست قیمت ورق</a>',
+  ].join('\n');
+  for (const id of ['qwant', 'brave', 'metager', 'dir:mychannels.ir']) {
+    const got = readSearchResults(html, id).map((r) => new URL(r.url).hostname);
+    assert.ok(!got.some((h) => /qwant|brave|metager|mychannels/.test(h)), `${id}: لینکِ داخلیِ خودش را نتیجه گرفت → ${got}`);
+    assert.equal(got.length, 2, `${id}: فقط دو نتیجهٔ بیرونی`);
+    assert.deepEqual(got, ['www.tgju.org', 'ahanonline.com'], `${id}: ترتیبِ نتیجه‌ها`);
+  }
+  // و سنجهٔ ساختاری: میزبانِ هر موتورِ ثبت‌شده در فهرستِ حذف است (افزودنِ موتور ≠ فراموشیِ فیلتر)
+  for (const p of ALL_PROVIDERS) {
+    const probe = `https://probe.example/q`;
+    let host = p.host;
+    try {
+      host = host || new URL(p.buildUrl(probe)).hostname.replace(/^www\./, '');
+    } catch {
+      /* builderِ متحرک */
+    }
+    if (!host) continue;
+    const page = `<a href="https://${host}/x">nav</a><a href="https://real-site.ir/p">r</a>`;
+    const got = readSearchResults(page, p.id).map((r) => new URL(r.url).hostname);
+    assert.deepEqual(got, ['real-site.ir'], `${p.id}: میزبانِ خودش (${host}) از نتایج حذف نشد`);
+  }
+  console.log('  حذفِ میزبانِ خودکار از روی فهرستِ موتورها ✓');
 }
 
 console.log('✅ engines.test.js — ثبت موتورها، unwrap، پارس SERP (HTML/RSS/JSON)، تشخیص بلاک، fallback، گزارش پروبه');

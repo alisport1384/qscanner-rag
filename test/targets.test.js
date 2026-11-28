@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createMockD1 } from './_d1.js';
+import { ensureSeedTargets, listTargets, parseTargetList, serializeTargetList, upsertTarget } from '../src/db.js';
+import { buildSeedSql, collectSeeds, seedStatements } from '../tools/seed-targets.mjs';
 import {
   DEFAULT_TARGETS,
   directoryQueries,
@@ -61,5 +64,56 @@ assert.equal(matchTarget('قیمت قرص آهن', seeds), null, 'منفی‌ه�
 assert.equal(matchTarget('متن بی‌ربط کامل', seeds), null);
 assert.equal(matchTarget('میلگرد', []), null, 'بدون هدف فعال، هیچ تطبیقی نباید ساخته شود');
 assert.equal(matchTarget('میلگرد', seeds.filter((x) => x.key !== seeds[0].key)), null, 'بدون هدف مرتبط، برچسب جعلی ساخته نمی‌شود');
+
+
+/* ── رفت‌وبرگشتِ ذخیره/خواندنِ هدف (باگِ تاریخی: CLI با «,» می‌نوشت، خواننده JSON می‌خواست) ── */
+{
+  const schema = (await import('node:fs')).readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
+  const db = createMockD1(schema);
+  const env = { DB: db };
+
+  // ۱) SQLِ ابزارِ CLI باید همان چیزی را بسازد که listTargets می‌فهمد
+  const sql = buildSeedSql(collectSeeds({ now: 1000 }), 1000);
+  assert.ok(!/\[object Object\]/.test(sql), 'هیچ آبجکتی در SQL نباید رشته شود');
+  for (const stmt of seedStatements(collectSeeds({ now: 1000 }), 1000)) await db.prepare(stmt.replace(/;$/, '')).run();
+  const viaCli = await listTargets(env);
+  assert.equal(viaCli.length, DEFAULT_TARGETS.length, 'همهٔ هدف‌ها نشستند');
+  for (const t of viaCli) {
+    assert.ok(t.keywords.length >= 3, `${t.key}: keywords تهی شد (${JSON.stringify(t.keywords)}) — همان باگِ join(',')`);
+    assert.ok(t.negatives.includes('قرص آهن'), `${t.key}: negatives از دست رفت`);
+    assert.ok(t.synonyms.length >= 1, `${t.key}: synonyms از دست رفت`);
+    assert.deepEqual(t.parts, [0, 1, 2], `${t.key}: parts`);
+  }
+
+  // ۲) ردیفِ کهنهٔ کاماجدا هم باید خوانده شود (مهاجرتِ بی‌دخالت)
+  const legacy = { key: 'legacy-x', label: ' قدیمی ', keywords: 'میلگرد، آجدار,ریختگی', synonyms: '', negatives: 'قرص آهن', parts: '0,1', per_cycle: 2, priority: 50, harvest_interval_hours: 24, enabled: 1, created_at: 1, updated_at: 1 };
+  await db.prepare(`INSERT INTO targets (key, label, keywords, synonyms, negatives, parts, category, per_cycle, priority, harvest_interval_hours, enabled, created_at, updated_at)
+                    VALUES ('legacy-x','قدیمی','میلگرد، آجدار,ریختگی','','قرص آهن','0,1','industrial',2,50,24,1,1,1)`).run();
+  const legacyRow = (await listTargets(env)).find((t) => t.key === 'legacy-x');
+  assert.deepEqual(legacyRow.keywords, ['میلگرد', 'آجدار', 'ریختگی'], 'رشتهٔ کهنه هم باید به لیست تبدیل شود');
+  assert.deepEqual(legacyRow.parts, [0, 1], 'partsِ کهنه هم عدد می‌شود');
+  assert.equal(legacyRow.synonyms.length, 0, 'رشتهٔ خالی = لیستِ خالی');
+
+  // ۳) خودترمیم: فقط ردیف‌های کور درست می‌شوند، هدفِ دستیِ سالم دست‌نخورده می‌ماند
+  await db.prepare(`DELETE FROM targets WHERE key='legacy-x'`).run();
+  await upsertTarget(env, { key: 'rebar', label: 'میلگرد و آرماتور', keywords: [], synonyms: [], negatives: [], parts: [0, 1, 2], category: 'steel_long', per_cycle: 2, priority: 100, harvest_interval_hours: 24, enabled: 1 }, 2000);
+  await upsertTarget(env, { key: 'mine', label: 'معدن من', keywords: ['سنگ‌آهن'], synonyms: ['ore'], negatives: ['قرص آهن'], parts: [0], category: 'industrial', per_cycle: 3, priority: 77, harvest_interval_hours: 30, enabled: 1 }, 2000);
+  const fixed = await ensureSeedTargets(env, { now: 3000, seedTargets, normalizeTarget });
+  assert.equal(fixed.seeded, 0, 'چیزی از نو کاشته نشد');
+  assert.deepEqual(fixed.repaired_keys, ['rebar'], `فقط ردیفِ کور ترمیم شد: ${JSON.stringify(fixed)}`);
+  const after = await listTargets(env);
+  assert.ok(after.find((t) => t.key === 'rebar').keywords.includes('میلگرد'), 'rebar دوباره keywords دارد');
+  const mine = after.find((t) => t.key === 'mine');
+  assert.equal(mine.per_cycle, 3, 'هدفِ دستیِ سالم دست‌نخورده ماند');
+  assert.deepEqual(mine.keywords, ['سنگ‌آهن'], 'و کلیدواژه‌های خودش را دارد');
+  const again = await ensureSeedTargets(env, { now: 4000, seedTargets, normalizeTarget });
+  assert.deepEqual({ s: again.seeded, r: again.repaired }, { s: 0, r: 0 }, 'اجرای دوم بی‌کار است (idempotent)');
+
+  // ۴) سریال‌ساز باید ورودیِ رشته‌ای را هم ببلعد (پنل رشته می‌فرستد)
+  assert.deepEqual(JSON.parse(serializeTargetList('a، b ,c')), ['a', 'b', 'c'], 'رشتهٔ فارسی/انگلیسی');
+  assert.deepEqual(JSON.parse(serializeTargetList([0, 1, 2])), [0, 1, 2], 'parts باید عدد بماند (وگرنه includes(0) دروغ می‌گوید)');
+  assert.deepEqual(parseTargetList(serializeTargetList(null)), [], 'تهی → تهی');
+  console.log('  رفت‌وبرگشتِ ذخیره/خواندنِ هدف ✓');
+}
 
 console.log('✅ targets.test.js — هدف‌ها، نرمال‌سازی، چرخش پرسش‌ها، تطبیق و رد اقلام');

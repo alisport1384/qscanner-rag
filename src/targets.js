@@ -61,6 +61,7 @@ export const DEFAULT_TARGETS = [
     keywords: ['میلگرد', 'میلگرده', 'آرماتور', 'میلگرد آجدار', 'میلگرد سایز'],
     synonyms: ['rebar', 'deformed bar', 'reinforcing bar', 'A400', 'A500'],
     negatives: DEFAULT_NEGATIVES,
+    per_cycle: 3,
   },
   {
     key: 'sheet',
@@ -70,6 +71,7 @@ export const DEFAULT_TARGETS = [
     keywords: ['ورق', 'ورق گالوانیزه', 'ورق سیاه', 'ورق روغنی', 'ورق استیل'],
     synonyms: ['sheet', 'steel sheet', 'galvanized sheet', 'cold rolled', 'hot rolled', 'CRC', 'HRC'],
     negatives: [...DEFAULT_NEGATIVES, 'ورق دیوارکوب', 'کاغذ دیواری'],
+    per_cycle: 3,
   },
   {
     key: 'beam',
@@ -79,6 +81,7 @@ export const DEFAULT_TARGETS = [
     keywords: ['تیرآهن', 'اهراز', 'نبشی', 'بالانس', 'پروفیل', 'قوطی'],
     synonyms: ['beam', 'IPE', 'UNP', 'INP', 'angle', 'square tube', 'profile'],
     negatives: DEFAULT_NEGATIVES,
+    per_cycle: 3,
   },
   {
     key: 'pipe',
@@ -88,6 +91,7 @@ export const DEFAULT_TARGETS = [
     keywords: ['لوله', 'لوله فولادی', 'اتصالات', 'لوله مانیسمان', 'لوله گالوانیزه'],
     synonyms: ['pipe', 'tube', 'seamless pipe', 'ERW', 'fitting', 'flange'],
     negatives: [...DEFAULT_NEGATIVES, 'لوله گاز کشوری', 'لوله آب و فاضلاب خبر'],
+    per_cycle: 3,
   },
   {
     key: 'scrap',
@@ -124,6 +128,34 @@ export const DEFAULT_TARGETS = [
     keywords: ['ماشین‌آلات', 'دستگاه برش', 'تراش', 'هیدرولیک', 'پرس', 'ابزار صنعتی', 'بیل مکانیکی', 'لودر', 'کمپرسور'],
     synonyms: ['machine', 'CNC', 'lathe', 'press brake', 'hydraulic', 'industrial equipment'],
     negatives: [...DEFAULT_NEGATIVES, 'ماشین لباسشویی', 'ماشین ظرفشویی', 'خودرو سواری'],
+  },
+  {
+    key: 'wire_mesh',
+    label: 'سیم مفتول، توری و مش',
+    category: 'steel_wire',
+    priority: 85,
+    keywords: ['سیم مفتول', 'سیم آنیل', 'توری فلزی', 'مش', 'توری پرسی', 'سیم خاردار', 'تار‌بند'],
+    synonyms: ['wire', 'wire mesh', 'galvanized wire', 'annealed wire', 'chain link', 'mesh'],
+    negatives: [...DEFAULT_NEGATIVES, 'سیم شارژر', 'سیم ظرفشویی', 'توری فوتبال'],
+    per_cycle: 3,
+  },
+  {
+    key: 'tools_steel',
+    label: 'فولاد ابزار و مقاطع ویژه',
+    category: 'steel_tools',
+    priority: 60,
+    keywords: ['فولاد ابزار', 'CK45', 'DC53', 'SPCC', 'ورق SPHC', 'میلگرد ساده', 'فولاد ماشین‌ابزار', 'XA'],
+    synonyms: ['tool steel', 'die steel', 'CK45', 'C45', 'DC53', 'O1', 'D2'],
+    negatives: [...DEFAULT_NEGATIVES, 'ابزار باغبانی دست دوم'],
+  },
+  {
+    key: 'cutting_services',
+    label: 'برش، خم و خدمات فولادی',
+    category: 'services',
+    priority: 50,
+    keywords: ['برش لیزر ورق', 'برش گاز', 'خم‌کاری', 'گازبری', 'سوراخ‌کاری CNC', 'برش پلاسما', 'پرسخم', 'ابریشی', 'سنبه‌زنی'],
+    synonyms: ['laser cutting', 'plasma cutting', 'bending', 'CNC cutting', 'shearing'],
+    negatives: [...DEFAULT_NEGATIVES, 'برش مو', 'لیزر پوست'],
   },
   {
     key: 'energy_metals_macro',

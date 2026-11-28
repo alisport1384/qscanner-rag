@@ -265,8 +265,12 @@ export function createMockD1() {
       return [{ page_size: 4096 }];
     }
 
-    let m = sql.match(/^INSERT INTO (\w+) \(([^)]+)\) VALUES \(([^)]+)\)([\s\S]*)$/i);
+    // پرانتز داخل مقدارِ متنی (مثل «فولاد ضد زنگ (استیل)») باگِ قدیمیِ این ماک بود:
+    // [^)]+ سرِ اولین پرانتز می‌شکست و مقدارِ ناقص می‌نشست. حالا تا آخرین ) که بعدش
+    // ON CONFLICT/RETURNING/پایانِ جمله باشد می‌رویم و dُم را جدا می‌گیریم.
+    let m = sql.match(/^INSERT INTO (\w+) \(([^)]+)\) VALUES \((.*)\)(?=\s*(?:ON CONFLICT|RETURNING|$))/is);
     if (m) {
+      m = [m[0], m[1], m[2], m[3], sql.slice(m[0].length)];
       const t = tbl(m[1]);
       const cols = splitTop(m[2]);
       const vals = splitTop(m[3]);

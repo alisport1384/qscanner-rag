@@ -56,7 +56,7 @@ npm run db:seed                              # کاشتِ هدف‌های پیش
 
 | کار | دستور |
 |---|---|
-| تست‌های واحد (۹ فایل) | `npm test` |
+| تست‌های واحد (۱۰ فایل) | `npm test` |
 | دیپلوی | `npm run deploy` |
 | خودآزماییِ کاملِ سرویس (۱۵ چراغ) | `curl -s $BASE/api/export/preflight -H "authorization: Bearer $EXPORT_TOKEN"` |
 | تازه‌کردنِ عددِ سند | `npm run docs` (و سنجشِ اسناد با کد: `npm run docs:check`) |
@@ -98,7 +98,7 @@ src/      worker: index.js (دروازه+روتینگ) api.js (۲۸ مسیر) ti
 public/   index.html — پنل تک‌فایل، RTL، بدونِ هیچ وابستگیِ بیرونی
 tools/    hf_upload.py (آپلودرِ HF)  rotate_hf_token.sh (چرخشِ HF_TOKEN)  check_docs.py (سنجهٔ سند)
           seed-targets.mjs  dev-fixture.sql
-test/     ۹ فایل تستِ واحد با ماکِ D1 (بدونِ شبکه، بدونِ wrangler)
+test/     ۱۰ فایل تستِ واحد با ماکِ D1 (بدونِ شبکه، بدونِ wrangler): از بودجهٔ پلن تا قفلِ پنل
 .github/  workflows/hf-upload.yml — ارسالِ خودکار، هر ۱۰ دقیقه، حالت‌های auto/one/dry
 schema.sql wipe.sql BUILD.md docs/
 ```

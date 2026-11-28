@@ -15,13 +15,13 @@ export const SEARCH_UA =
 
 export const SEARCH_PROVIDERS = [
   { id: 'ddg-lite', title: 'DuckDuckGo Lite', tier: 1, siteOperator: true, timeoutMs: 9000,
-    buildUrl: (q) => `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}` },
+    buildUrl: (q) => `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}&kl=fa-ir` },
   { id: 'ddg', title: 'DuckDuckGo HTML', tier: 1, siteOperator: true, timeoutMs: 9000,
     buildUrl: (q) => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}` },
   { id: 'bing', title: 'Bing RSS', tier: 1, siteOperator: true, timeoutMs: 9000,
     buildUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss` },
   { id: 'bing-html', title: 'Bing وب', tier: 1, siteOperator: true, timeoutMs: 10000,
-    buildUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=fa` },
+    buildUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=fa&mkt=fa-IR&count=30` },
   { id: 'yahoo', title: 'Yahoo UK', tier: 1, siteOperator: true, timeoutMs: 10000,
     buildUrl: (q) => `https://uk.search.yahoo.com/search?p=${encodeURIComponent(q)}` },
   { id: 'yahoo-ca', title: 'Yahoo CA', tier: 1, siteOperator: true, timeoutMs: 10000,
@@ -44,8 +44,12 @@ export const SEARCH_PROVIDERS = [
     fallbackUrl: (q) => `https://searx.be/search?q=${encodeURIComponent(q)}` },
   { id: 'privau', title: 'Priv.au (SearX)', tier: 2, siteOperator: true, timeoutMs: 11000,
     buildUrl: (q) => `https://priv.au/search?q=${encodeURIComponent(q)}` },
-  { id: 'metager', title: 'MetaGer', tier: 3, siteOperator: false, timeoutMs: 12000, enabled: false,
+  // tier 2 چون سنجیده شد: پاسخِ ۲۰۰، ۵ میزبانِ بیرونیِ واقعی در ۱٫۷ ثانیه (پرسشِ فارسیِ آهن،
+  // با پارسرِ خودِ پروژه). قاعدهٔ مخزن: هر موتورِ tier 3 پیش‌فرض خاموش است تا اندازه‌گیری نشود.
+  { id: 'metager', title: 'MetaGer', tier: 2, siteOperator: false, timeoutMs: 12000,
     buildUrl: (q) => `https://metager.org/meta/meta.ger3?fqr=1&eingabe=${encodeURIComponent(q)}` },
+  // مثالِ نقض: startpage پاسخِ ۲۰۰ با ۲۲KB می‌دهد ولی **صفرِ نتیجه** (صفحهٔ رضایت/ضدبات)؛
+  // همچین موتوری فقط کول‌داون و شمارشِ «خالی» می‌سازد، پس خاموش می‌ماند.
   { id: 'startpage', title: 'Startpage', tier: 3, siteOperator: true, timeoutMs: 12000, enabled: false,
     buildUrl: (q) => `https://www.startpage.com/sp/search?query=${encodeURIComponent(q)}` },
 ];
@@ -77,12 +81,45 @@ export function activeProviders(list = ALL_PROVIDERS) {
   return list.filter((p) => p.enabled !== false);
 }
 
+// میزبان‌هایی که هیچ‌وقت «نتیجه» نیستند: خودِ موتورهای جست‌وجو و فهرست‌ها.
+// مثالِ نقضِ واقعی: صفحهٔ خالیِ «Startpage» و shellِ «Qwant» لینک‌های about.qwant.com /
+// account.brave.com / gitlab.metager.de را برمی‌گردانند؛ اگر این‌ها نتیجه حساب شوند،
+// صفِ کشف با لینک‌هایِ بی‌فایرده پر می‌شود و sources بیهوده رشد می‌کند.
+// پس فهرست **از خودِ فهرستِ موتورها ساخته می‌شود** (نه دستی) تا افزودنِ موتور،
+// فراموش‌کردنِ حذفِ میزبانِ خودش را ناممکن کند.
+const PROVIDER_HOSTS = new Set();
+function rememberHost(u) {
+  try {
+    const h = new URL(u).hostname.toLowerCase().replace(/^www\./, '');
+    if (h.includes('.')) PROVIDER_HOSTS.add(h);
+  } catch {
+    /* URLِ نسبی/متحرک → نادیده */
+  }
+}
+for (const p of ALL_PROVIDERS) {
+  if (p.host) rememberHost(`https://${p.host}`);
+  const probe = `https://probe.example/q`;
+  for (const fn of [p.buildUrl, p.fallbackUrl]) {
+    if (typeof fn !== 'function') continue;
+    try {
+      rememberHost(fn(probe));
+      const enc = fn(encodeURIComponent('قیمت میلگرد'));
+      rememberHost(enc);
+    } catch {
+      /* builderِ نامعتبر */
+    }
+  }
+}
+
 const ENGINE_HOSTS = [
-  'duckduckgo.com', 'bing.com', 'microsoft.com', 'msn.com', 'live.com', 'gerdoo.me',
-  'zarebin.ir', 'yahoo.com', 'yimg.com', 'yahooapis.com', 'naver.com', 'naver.net',
-  'pstatic.net', 'google.com', 'gstatic.com', 'mojeek.com', 'ecosia.org',
-  'marginalia.nu', 'searx.be', 'priv.au', 'metager.org', 'startpage.com', 'api31.cc',
-];
+  // میزبان‌هایِ کمکیِ همان موتورها (آینه‌ها، CDN، زیردامه‌هایِ «دربارهٔ ما») که در buildUrl نیستند:
+  'duckduckgo.com', 'duckduckgo.co', 'microsoft.com', 'msn.com', 'live.com', 'bing.com',
+  'yahoo.com', 'yimg.com', 'yahooapis.com', 'naver.com', 'naver.net', 'pstatic.net',
+  'google.com', 'gstatic.com', 'ecosia.org', 'searx.be', 'api31.cc', 'metager.de',
+  'marginalia.nu', 'marginalia-search.com', 'brave.com', 'qwant.com', 'qwant-data.com',
+  'startpage.com', 'priv.au', 'presearch.com', 'yep.com',
+  ...PROVIDER_HOSTS,
+].filter((h, i, a) => h && a.indexOf(h) === i);
 
 const YAHOO_RU_RE = /\/RU=([\s\S]*?)\/R[KO]=/;
 
