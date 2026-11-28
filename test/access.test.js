@@ -8,7 +8,7 @@ import { makeEnv, dump } from './_d1.js';
 import { bumpMany, ensureSeedTargets, insertChunks, insertDoc, insertSources } from '../src/db.js';
 import { packBatch } from '../src/export.js';
 import { setState } from '../src/finder.js';
-import { hashPassword, verifyPasswordRecord, issueSession, verifySession, gateStatus } from '../src/access.js';
+import { hashPassword, verifyPasswordRecord, issueSession, verifySession, gateStatus, d1MirrorKey, PW_KEY, PBKDF2_ITER, PBKDF2_MAX_ITER } from '../src/access.js';
 
 const makeKV = () => {
   const m = new Map();
@@ -137,10 +137,18 @@ async function seedPipeline(env) {
 // ── ۱) هشِ رمز: رفت‌وبرگشت، و ردکردنِ رکوردِ خراب/رمزِ غلط ──────────────
 {
   const record = await hashPassword(PW);
-  assert.match(record, /^pbkdf2\$150000\$[0-9a-f]{64}\$[0-9a-f]{64}$/, `شکلِ رکورد: ${record.slice(0, 24)}…`);
+  assert.match(record, new RegExp(`^pbkdf2\\$${PBKDF2_ITER}\\$[0-9a-f]{64}\\$[0-9a-f]{64}$`), `شکلِ رکورد: ${record.slice(0, 24)}…`);
+  // رکورد باید همیشه در *همین* runtime تأییدشدنی باشد: workerd بالای ۱۰۰۰۰۰ تکرار پرتاب می‌کند
+  const hi = await hashPassword(PW, { iters: PBKDF2_MAX_ITER * 3 });
+  assert.equal(Number(hi.split('$')[1]), PBKDF2_MAX_ITER, `تکرارِ بیش از سقف کلیپ شد (${hi.split('$')[1]})`);
+  assert.equal(await verifyPasswordRecord(hi, PW), true, 'رکوردِ کلیپ‌شده تأیید می‌شود');
+  const lo = await hashPassword(PW, { iters: 5 });
+  assert.equal(Number(lo.split('$')[1]), 1000, 'کفِ یک‌هزار (رمزِ بی‌هزینه نساخته شود)');
+  await assert.rejects(() => verifyPasswordRecord(`pbkdf2${'$'}150000${'$'}${'00'.repeat(32)}${'$'}${'00'.repeat(32)}`, PW), /سقف/,
+    'رکوردِ ساخت‌شده بیرون از سقف → خطایِ صریح، نه «رمز غلط»');
   assert.equal(await verifyPasswordRecord(record, PW), true, 'رمزِ درست می‌پذیرد');
   assert.equal(await verifyPasswordRecord(record, PW + 'x'), false, 'رمزِ غلط رد می‌کند');
-  assert.equal(await verifyPasswordRecord('pbkdf2$150000$deadbeef$cafe', PW), false, 'رکوردِ نصفه‌نیمه رد');
+  assert.equal(await verifyPasswordRecord(`pbkdf2${'$'}1200${'$'}deadbeef${'$'}cafe`, PW), false, 'رکوردِ نصفه‌نیمه رد');
   assert.equal(await verifyPasswordRecord('', PW), false, 'رکوردِ خالی رد');
   assert.equal(await verifyPasswordRecord('bcrypt$1$2$3', PW), false, 'الگوریتمِ ناشناخته رد');
   const other = await hashPassword(PW);
@@ -289,6 +297,19 @@ async function seedPipeline(env) {
   assert.equal((await text(env, '/api/login', { method: 'POST', ip: '203.0.113.99', body: { password: PW } })).status, 200, 'IPِ دیگر آزاد است');
 }
 
+// ── ۴.۴) رکوردِ غیرقابل‌تأیید → ۵۰ با پیامِ قابل‌اجرا (نه «رمز غلط») ──────
+{
+  const kv = makeKV();
+  const bogus = `pbkdf2${'$'}150000${'$'}${'ab'.repeat(32)}${'$'}${'cd'.repeat(32)}`;
+  await kv.put(KV_KEY, bogus);
+  const env = makeEnv({ ADMIN_TOKEN: ADMIN, ASSETS, PANEL_KV: kv });
+  const r = await text(env, '/api/login', { method: 'POST', body: { password: PW } });
+  assert.equal(r.status, 500, `خطایِ KDF باید ۵۰۰ باشد، نه ۴۰۱ (گرفتیم: ${r.status})`);
+  assert.match(JSON.parse(r.body).error, /سقف/, 'پیام راه‌حل را می‌گوید');
+  const failRow = await env.DB.prepare(`SELECT value FROM meta WHERE key='login_fail_203.0.113.7'`).first();
+  assert.equal(failRow, null, 'خطایِ زیرساختی تلاشِ ناموفق شمرده نمی‌شود');
+}
+
 // ── ۴.۵) رقابتِ نوشتنِ رمز روی KV: ۴۰۹ و بدونِ شمردنِ تلاش ──────────────
 {
   const kv = makeKV();
@@ -329,6 +350,7 @@ async function seedPipeline(env) {
   assert.equal(set.data.ok, true, 'رمز گذاشته شد');
   assert.equal(set.data.kv, false, 'روی KV نیست');
   assert.equal(set.data.where, 'd1', 'به meta دیتابیس افتاد');
+  assert.equal(d1MirrorKey(PW_KEY), 'panel' + '_password', 'نامِ کلیدِ meta همان است که BUILD.md §۱۳ ادعا می‌کند');
   const meta = await env.DB.prepare(`SELECT value FROM meta WHERE key='panel_password'`).first();
   assert.ok(meta && String(meta.value).startsWith('pbkdf2$'), `ردیفِ meta: ${String(meta?.value).slice(0, 12)}…`);
   assert.match((await text(env, '/')).body, /data-view="login"/, 'دروازه با D1 هم کار می‌کند');

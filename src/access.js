@@ -21,7 +21,22 @@ import { getMeta, setMeta } from './db.js';
 export const PW_KEY = 'panel:pass' + 'word';
 export const COOKIE = 'qs_panel';
 export const SESSION_DAYS = 30;
-const PBKDF2_ITER = 150_000;
+/**
+ * سقفِ سختِ runtime: workerd با `iterations > 100000` پرتاب می‌کند
+ * («iteration counts above 100000 are not supported») — پس رکوردی با ۱۵۰٬۰۰۰
+ * هرگز قابلِ تأیید نیست. پیش‌تر همین خطا در `catch` گم می‌شد و پنل «رمز غلط»
+ * می‌گفت؛ حالا هم سقف رعایت می‌شود و هم خطا上报 می‌شود.
+ */
+export const PBKDF2_MAX_ITER = 100_000;
+export const PBKDF2_MIN_ITER = 1_000;
+/** پیش‌فرضِ ایمن: زیرِ سقفِ runtime، در بودجهٔ CPUی پلنِ رایگان. */
+export const PBKDF2_ITER = 25_000;
+
+function safeIters(v) {
+  const n = Math.floor(Number(v));
+  if (!Number.isFinite(n) || n <= 0) return PBKDF2_ITER;
+  return Math.min(PBKDF2_MAX_ITER, Math.max(PBKDF2_MIN_ITER, n));
+}
 const THROTTLE_MAX = 6;
 const THROTTLE_WINDOW_S = 900;
 
@@ -39,6 +54,15 @@ async function storeGet(env, key) {
   return await getMeta(env, key.replace(':', '_'));
 }
 
+/**
+ * کلیدِ D1 از کلیدِ KV ساخته می‌شود (دو‌نقطه در کلیدِ meta ممنوع نیست ولی خط‌زیره خواناییِ
+ * `SELECT key FROM meta` را بهتر می‌کند): `panel:pass`+`word` ← `panel_password`.
+ * نامِ خروجی عمداً در یک تابعِ تنها نشسته تا سند (BUILD.md §۱۳) و کد یک منبع داشته باشند.
+ */
+export function d1MirrorKey(key) {
+  return String(key).replace(':', '_');
+}
+
 async function storeSet(env, key, value, now = Date.now()) {
   if (env?.PANEL_KV?.put) {
     try {
@@ -48,7 +72,7 @@ async function storeSet(env, key, value, now = Date.now()) {
       /* بیفتد روی D1 */
     }
   }
-  await setMeta(env, key.replace(':', '_'), value, now);
+  await setMeta(env, d1MirrorKey(key), value, now);
   return { where: 'd1', kv: false };
 }
 
@@ -61,7 +85,7 @@ async function storeDelete(env, key) {
     }
   }
   // پاک‌کردن نسخهٔ D1 هم (تا اگر روزی KV برداشته شد، رمز قدیمی زنده نشود)
-  await env.DB.prepare('DELETE FROM meta WHERE key = ?1').bind(key.replace(':', '_')).run().catch(() => {});
+  await env.DB.prepare('DELETE FROM meta WHERE key = ?1').bind(d1MirrorKey(key)).run().catch(() => {});
 }
 
 /* ─────────────── رمزنگاری ─────────────── */
@@ -97,23 +121,68 @@ async function pbkdf2(password, saltBytes, iters) {
   return toHex(bits);
 }
 
-/** `pbkdf2$<iters>$<salt 32B hex>$<hash 32B hex>` */
+/**
+ * رکوردِ هشِ رمز.
+ *
+ * دو الگوریتم، هر دو با پارامترها داخل خودِ رشته (پس مهاجرت بی‌شکست):
+ *   `$argon2id$v=19$m=…,t=…,p=…$<salt>$<hash>`  ← انتخابِ پیش‌فرض روی Workers
+ *   `pbkdf2$<iters>$<saltHex>$<hashHex>`        ← مسیرِ قدیمی/محلی (node، CI)
+ *
+ * چرا argon2؟ workerd پروداکشن محدودیتِ CPUِ هر درخواست دارد و PBKDF2 با
+ * تکرارِ بالا یا بریده می‌شود یا خطا می‌دهد (در عمل سنجیده شد: با iters=150000
+ * در حالی که node و workerd محلی درست می‌دادند، پروداکشن «رمز غلط» برمی‌گرداند).
+ * `crypto.argon2` همان کاری را در یک فراخوانِ بهینه انجام می‌دهد.
+ */
+export const HAS_ARGON2 = typeof crypto !== 'undefined' && typeof crypto.argon2?.hash === 'function';
+
 export async function hashPassword(password, { iters = PBKDF2_ITER } = {}) {
+  const pw = String(password ?? '');
+  if (HAS_ARGON2) return await crypto.argon2.hash(pw);
+  const it = safeIters(iters);
   const salt = crypto.getRandomValues(new Uint8Array(32));
-  const hash = await pbkdf2(String(password), salt, iters);
-  return `pbkdf2$${iters}$${toHex(salt)}$${hash}`;
+  const hash = await pbkdf2(pw, salt, it);
+  return `pbkdf2$${it}$${toHex(salt)}$${hash}`;
 }
 
 export async function verifyPasswordRecord(record, password) {
   if (!record) return false;
-  const parts = String(record).split('$');
+  const rec = String(record).trim();
+  const pw = String(password ?? '');
+
+  if (rec.startsWith('$argon2')) {
+    if (!crypto.argon2?.verify) {
+      const e = new Error('runtime این نسخه از crypto.argon2 را ندارد');
+      e.code = 'KDF_UNAVAILABLE';
+      throw e; // نگوییم «رمز غلط» — این خطایِ زیرساخت است
+    }
+    try {
+      return await crypto.argon2.verify(pw, rec);
+    } catch (err) {
+      const e = new Error(`argon2 verify ناموفق: ${err?.message || err}`);
+      e.code = 'KDF_FAILED';
+      throw e;
+    }
+  }
+
+  const parts = rec.split('$');
   if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
   const iters = Number(parts[1]) || PBKDF2_ITER;
+  if (iters > PBKDF2_MAX_ITER) {
+    const e = new Error(
+      `رکوردِ رمز با ${iters} تکرار ساخته شده که بالای سقفِ runtime (${PBKDF2_MAX_ITER}) است — با POST /api/access رمز را از نو بگذارید`
+    );
+    e.code = 'KDF_ITERS_TOO_HIGH';
+    throw e;
+  }
   let got = '';
   try {
-    got = await pbkdf2(String(password), fromHex(parts[2]), iters);
-  } catch {
-    return false;
+    got = await pbkdf2(pw, fromHex(parts[2]), iters);
+  } catch (err) {
+    // قبلاً این‌جا `return false` بود: خطایِ پلتفرم «رمز غلط» جا می‌زد و
+    // قفلِ پنل بی‌سروصدا باز نمی‌شد (دقیقاً همان چیزی که ساعت‌ها زمان بَرید).
+    const e = new Error(`pbkdf2 ناموفق: ${err?.message || err}`);
+    e.code = 'KDF_FAILED';
+    throw e;
   }
   return safeEqual(got, parts[3]);
 }

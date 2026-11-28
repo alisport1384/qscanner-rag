@@ -1,0 +1,122 @@
+{
+ "ok": true,
+ "verdict": "warn",
+ "at": 1795863331214,
+ "needs_you": "هیچ. کرون می‌کاود، بسته می‌چیند و Actions می‌فرستد.",
+ "auto_next": "بسته‌بندی بعدی ≈ 212 دقیقه دیگر؛ سپس Actions حداکثر ۱۰ دقیقه بعد",
+ "open_batch": null,
+ "fixes": [],
+ "counts": {
+  "total": 15,
+  "ok": 14,
+  "warn": 1,
+  "fail": 0
+ },
+ "checks": [
+  {
+   "id": "binding.d1",
+   "title": "بایند D1",
+   "status": "ok",
+   "detail": "env.DB متصل است",
+   "fix": ""
+  },
+  {
+   "id": "binding.assets",
+   "title": "پنل ایستا (assets)",
+   "status": "ok",
+   "detail": "env.ASSETS متصل است → پنل سرو می‌شود",
+   "fix": ""
+  },
+  {
+   "id": "binding.kv",
+   "title": "Workers KV",
+   "status": "ok",
+   "detail": "PANEL_KV متصل است (رمز پنل اینجا می‌نشیند)",
+   "fix": ""
+  },
+  {
+   "id": "d1.write",
+   "title": "خواندن/نوشتن D1",
+   "status": "ok",
+   "detail": "یک ردیف نوشته، خوانده و پاک شد",
+   "fix": ""
+  },
+  {
+   "id": "kv.write",
+   "title": "خواندن/نوشتن KV",
+   "status": "ok",
+   "detail": "put/get/delete سالم",
+   "fix": ""
+  },
+  {
+   "id": "token.EXPORT_TOKEN",
+   "title": "توکن export",
+   "status": "ok",
+   "detail": "ست شده → نوشتن‌ها احراز هویت می‌خواهند",
+   "fix": ""
+  },
+  {
+   "id": "token.ADMIN_TOKEN",
+   "title": "توکن admin",
+   "status": "ok",
+   "detail": "ست شده → نوشتن‌ها احراز هویت می‌خواهند",
+   "fix": ""
+  },
+  {
+   "id": "panel.gate",
+   "title": "رمز ورود پنل",
+   "status": "ok",
+   "detail": "روشن (ذخیره: kv) — فقط صفحهٔ پنل؛ API‌ها با توکن کار می‌کنند",
+   "fix": ""
+  },
+  {
+   "id": "cron.alive",
+   "title": "تیکِ کرون",
+   "status": "ok",
+   "detail": "آخرین تیک ۴ دقیقه پیش • فاز idle • پردازش 1 ردیف • 1 آماده • 0 تکراری • 2 چانک",
+   "fix": ""
+  },
+  {
+   "id": "guards",
+   "title": "نگهبان سقف‌ها",
+   "status": "ok",
+   "detail": "همهٔ سقف‌های پلن رایگان در محدودهٔ امن هستند. • D1 1.039MB",
+   "fix": ""
+  },
+  {
+   "id": "engines",
+   "title": "موتورهای جست‌وجو",
+   "status": "ok",
+   "detail": "آماده 15 • کول‌داون 6 • بلاک 0 (از 21)",
+   "fix": ""
+  },
+  {
+   "id": "cadence",
+   "title": "ریتم بسته‌بندی",
+   "status": "ok",
+   "detail": "upload_hours=6 • 212 دقیقه تا بسته‌بندی بعدی • آماده: 11 سند",
+   "fix": ""
+  },
+  {
+   "id": "upload.loop",
+   "title": "حلقهٔ آپلود (Actions)",
+   "status": "ok",
+   "detail": "آخرین بسته (#7) در ۲ ساعت و ۲۸ دقیقه پیش تأیید و payloadش پاک شد • تاکنون 1947 رکورد / 4725839 بایت",
+   "fix": ""
+  },
+  {
+   "id": "upload.last_failure",
+   "title": "آخرین بستهٔ ناموفق",
+   "status": "warn",
+   "detail": "#4 • ۱۴ ساعت و ۱۶ دقیقه پیش • خط‌های تماس/تکراری حذف شد — ردیف‌هایش به صف برگشته",
+   "fix": ""
+  },
+  {
+   "id": "queue",
+   "title": "صف‌ها",
+   "status": "ok",
+   "detail": "پرسش در صف 0 • در انتظار تأیید 0 • خام 0 • آمادهٔ ارسال 11",
+   "fix": ""
+  }
+ ]
+}

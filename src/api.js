@@ -259,7 +259,12 @@ export async function handleApi(request, env, ctx) {
         { 'retry-after': String(th.retry_after_s) }
       );
     }
-    const record = await getPasswordRecord(env);
+    let record = null;
+    try {
+      record = await getPasswordRecord(env);
+    } catch (err) {
+      return json({ ok: false, error: `خواندنِ رکوردِ رمز ناموفق: ${String(err?.message || err)}` }, 500);
+    }
     if (!record) {
       // رقابتِ واقعیِ KV: کلید را همین حالا نوشته‌ایم و هنوز در همهٔ POPها دیده نمی‌شود.
       // این را «رمزِ غلط» جا نزنیم (نه شمارشِ تلاش، نه پیامِ گمراه‌کننده).
@@ -269,7 +274,15 @@ export async function handleApi(request, env, ctx) {
         { 'retry-after': '10' }
       );
     }
-    const good = await verifyPasswordRecord(record, String(body.password ?? ''));
+    let good = false;
+    try {
+      good = await verifyPasswordRecord(record, String(body.password ?? ''));
+    } catch (err) {
+      // خطای KDF = اختلالِ زیرساخت، نه تلاشِ ناموفق: نه می‌شماریمش، نه «رمز غلط» می‌گوییم
+      console.error('[qs-login] KDF error:', err?.message || err);
+      return json({ ok: false, error: `رمزگشایی ممکن نشد (${String(err?.message || err).slice(0, 120)})` }, 500);
+    }
+    // ⚠ تشخیصِ موقت (بعد از ریشه‌یابی پاک می‌شود)
     if (!good) {
       const n = await noteFailedLogin(env, request);
       return json(

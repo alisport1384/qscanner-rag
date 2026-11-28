@@ -1,518 +1,473 @@
-# QScanner-RAG ۳٫۰ — راهنمای ساخت، دیپلوی و اتصال به Hugging Face
+# BUILD.md — سندِ ساخت، مراحل، اهداف و جزئیاتِ QScanner-RAG
 
-اسکنری که **منابع را برای همیشه کشف می‌کند**، متن برمی‌دارد، پاک‌سازی و طبقه‌بندی می‌کند،
-به چانک‌های آمادهٔ Qwen تبدیل می‌کند و بسته‌بسته به دیتاست Hugging Face می‌فرستد.
-روی Cloudflare Workers + D1 (پلن رایگان) کار می‌کند و طوری نوشته شده که
-**هیچ‌وقت از سقف‌های رایگان رد نشود** — اگر نزدیک سقف برسد، خودش مکث می‌کند.
+> این فایل **منبعِ واحدِ حقیقت** برای ساخت، دیپلوی، عیب‌یابی و تغییرِ رفتار است. هر نامِ تابع، هر
+> مسیر و هر عدد در آن از **خودِ کد** گرفته و با `python3 tools/check_docs.py check` سنجیده می‌شود؛
+> عددِ زندهٔ §۲۰ هم با `tools/check_docs.py status` از API بازتولید می‌شود. اگر چیزی در کد عوض شد و
+> سند نه، این اسکریپت قرمز می‌شود.
 
-> ⚠️ تفکیک مفهومی که در کل پروژه رعایت شده: **جمع‌کردن داده ≠ RAG ≠ فاین‌تیونینگ**.
-> D1 یک صف است، نه بایگانی. دیتاست HF خروجیِ قابل‌انتشار است. نمایهٔ RAG و دادهٔ
-> آموزشیِ تأییدشده، دو چیز جدا هستند.
-
----
-
-## ۰) نقشهٔ فایل‌ها
-
-| مسیر | کار |
+| می‌خواهی… | بخوان |
 |---|---|
-| `src/index.js` | ورودی Worker: `fetch` (API + پنل) و `scheduled` (کرون هر ۵ دقیقه) |
-| `src/tick.js` | ارکستراتور هر تیک: دروازهٔ بی‌کاری → نگهبان → کشف → برداشت → پاک‌سازی/چانک → بسته‌بندی |
-| `src/engines.js` | ۱۶ موتور جست‌وجوی بدون‌کلید + ۷ فهرست کانال، پارس SERP، کول‌داون |
-| `src/finder.js` | کشف منبع، تأیید صفحه، چرخهٔ پرسش‌ها، آمار موتورها، پاک‌سازی retention |
-| `src/harvest.js` | برداشت متن از منابع تأییدشده (سایت + کانال‌های ارجاعی) |
-| `src/clean.js` | حذف تگ/CSS/JSONِ باقی‌مانده از HTML، scrub دادهٔ حساس، حذف boilerplate و خط‌های تکراری/فقط‌تماس، MinHash برای نیمه‌تکراری، طبقه‌بندی، کیفیت |
-| `src/rag.js` | چانک‌سازی جمله‌محور، هدر استناد، تخمین توکن، نمونهٔ آموزشی |
-| `src/pipeline.js` | تبدیل ردیف خام → آماده (تابع خالص `processRawDoc` + فاز D1) |
-| `src/export.js` | بسته‌بندی، payload چهارلایه، markUploaded، ack (پاک‌سازی payload)، fail (بازکردن) |
-| `src/db.js` / `src/usage.js` / `src/limits.js` | شمارنده‌ها، مصرف و نگهبان سقف‌ها، نگهبان عددی env |
-| `src/api.js` | همهٔ endpoint های `/api/*` |
-| `public/index.html` | پنل (۵ عدد اصلی + ریتم + جریان داده + نگهبان‌ها + جدول‌ها) |
-| `tools/hf_upload.py` | آپلودر: بسته را می‌گیرد، فایل‌های `data/<layer>/<category>/<date>.jsonl` را می‌سازد و به HF می‌فرستد |
-| `tools/seed-targets.mjs` | کاشت/تازه‌سازی هدف‌ها در D1 (محلی یا راه دور) |
-| `tools/dev-fixture.sql` | دادهٔ آزمایشیِ **فقط محلی** برای آزمودن مسیرِ برداشت→چانک→بسته |
-| `schema.sql` / `wipe.sql` | ساختار D1 / پاک‌سازی کامل |
-| `test/*` | ۸ فایل آزمون؛ `test/pipeline.test.js` کل مسیر واقعی را با D1 ساختگی اجرا می‌کند |
-
-**تضمین‌های پاک‌سازی متن** (`src/clean.js`، همان لحظهٔ برداشت و پیش از چانک‌سازی):
-تگ‌های HTML/PHP/JSON-escaped (حتی attribute‌های چند‌هزار‌کاراکتریِ المنتور با `<` تو‌در‌تو)،
-بلوک‌های CSS/JS، خط‌های `\uXXXX`/`\"`-آلود و آدرسِ تصویر داخل متن حذف می‌شوند؛ خطی که
-عیناً (با نرمال‌سازیِ نیم‌فاصله/فاصله‌های اضافه) تکرار شده فقط یک بار می‌ماند؛ خطی که هیچ
-حرفی ندارد و فقط شمارهٔ تماس یا برچسبِ سانسور است دور ریخته می‌شود — و هیچ‌کدام خطی مثل
-`LME copper 8,900` یا `قیمت: 25,000` یا `2026-11-27` را نمی‌خورد (آزمون ۹ در
-`test/clean.test.js` همین مرزها را قفل می‌کند).
+| بفهمی چرا این پروژه هست و چه چیزی **نیست** | §۱ • §۲ |
+| معماری و مدلِ داده | §۳ • §۴ |
+| عمرِ یک سند (کدام تابع، چه سقفی) | §۵ |
+| قوانینِ پاک‌سازی و کیفیت | §۶ |
+| قطعه‌بندی RAG و نمونه‌های آموزشی | §۷ |
+| لایه‌های دیتاست و قراردادِ ارسال | §۸ • §۹ |
+| خودکارسازی و ریتم | §۱۰ |
+| کلیدها کجا هستند و چطور چرخانده می‌شوند | §۱۱ |
+| پنل، قفلِ ورود، خودآزمایی | §۱۲ • §۱۳ • §۱۴ |
+| ساختن از صفر | §۱۵ |
+| کارهای روزمره | §۱۶ |
+| چیزی خراب است | §۱۷ |
+| تست‌ها، سقف‌ها، عددِ امروز، کارهای باز | §۱۸ • §۱۹ • §۲۰ • §۲۱ |
 
 ---
 
-## ۱) پیش‌نیازها
+## ۱) اهداف
 
-```bash
-node -v      # ≥ 20
-python3 -V   # ≥ 3.10 (برای آپلودر)
-npm install  # فقط wrangler (dev dependency)
-```
+۱. **دادهٔ فارسیِ زنده و تخصصی** برای fine-tune کردنِ Qwen: قیمت، موجودی، مشخصهٔ فنی، جدولِ مقاطع
+   فولادی و گفت‌وگوی بازار آهن ایران — نه ویکی‌پدیا، نه کتاب.
+۲. **بی‌وقفه و بی‌دخالت**: کشفِ منبع تازه، راستی‌آزمایی، برداشت، پاک‌سازی، قطعه‌بندی، بسته‌بندی و
+   ارسال همگی خودکارند. تنها ورودیِ انسانی «دیدن» است و (اختیاراً) «تغییرِ ریتم».
+۳. **قابلِ اتکا روی پلن‌های رایگان**: Cloudflare Workers/D1/KV + GitHub Actions + Hugging Face، هر
+   مرحله زیرِ سقفِ پلن (§۱۹).
+۴. **دادهٔ تمیز مهم‌تر از دادهٔ زیاد است**: بدونِ تگ HTML، باقی‌ماندهٔ CSS، خطِ تکراری، فوترِ تماس و
+   شمارهٔ تماسِ فاش — ولی عددِ قیمت، تاریخ و کدِ محصول باید **بماند**. این مرز، دلیلِ وجودیِ §۶ است.
+۵. **هیچ رازی در مخزن نباشد** و Worker هرگز به‌تنهایی نتواند چیزی منتشر کند (§۱۱).
+۶. **سامانه خودش را بسنجد**: `preflight` با ۱۵ چراغ (§۱۴)، از نوشتنِ واقعی روی D1/KV تا بسته‌ای که بیش
+   از ۲۴ ساعت گیر کرده باشد.
 
-برای آپلود واقعی به HF:
+## ۲) چیزهایی که عمداً انجام نمی‌دهیم
 
-```bash
-pip install huggingface_hub   # هر نسخه‌ای؛ آپلودر با قدیمی و جدید سازگار است
-# اختیاری (برای پرکردن embedding لایهٔ rag):
-pip install sentence-transformers
-```
+- **بایگانی نکردن در D1**: D1 یک صف است. payloadِ هر بسته پس از `acked` پاک می‌شود؛ بایگانی در HF است.
+- **کَندنِ بی‌رحمانه نیست**: هر منبع حداکثر یک صفحه در هر تیک، `Retry-After`/۴۲۹ → کول‌داونِ میزبان،
+  احترامِ ساده به `robots.txt`، و سقفِ `HARVEST_PER_TICK`.
+- **سرخ‌کردنِ PII در زمانِ ذخیره نیست**: شمارهٔ تماس/ایمیل/اسکای‌پ در **لبهٔ انتشار** سرخ می‌شود (§۶)،
+  تا دادهٔ خام برای ممیزی دست‌نخورده بماند.
+- **قفل روی API نیست**: دروازهٔ رمز فقط HTMLِ پنل را می‌پوشاند (§۱۳) تا کرون و Actions هرگز نشکنند.
+- **توکنِ HF در Worker نیست**: انتشار فقط از Actions (§۱۱).
+- **وابستگیِ بیرونی در پنل نیست**: یک فایل HTML مستقل، RTL، بدونِ CDN/فونت/اسکریپتِ خارجی.
+- **مشتری‌محور نیست**: هیچ داده‌ای فروخته/نمایشِ عمومی داده نمی‌شود؛ دیتاست خصوصی است.
 
----
-
-## ۲) دیتابیس D1 و-schema
-
-```bash
-# ساخت (یک‌بار) — اگر از داشبورد ساخته‌اید این را نزنید
-npx wrangler d1 create qscanner_rag
-# database_id را در wrangler.toml بگذارید
-
-# ساختار جدول‌ها
-npx wrangler d1 execute qscanner_rag --remote --file=./schema.sql   # یا: npm run db:apply
-npx wrangler d1 execute qscanner_rag --local   --file=./schema.sql   # یا: npm run db:apply:local
-```
-
-۹ جدول: `meta، counters، targets، sources، search_tasks، docs، chunks، labels، export_batches`.
-
-* `sources` و `counters` **همیشگی**اند؛ با آپلود پاک نمی‌شوند.
-* `docs` و `chunks` صف‌اند: بعد از `ack` پاک می‌شوند تا D1 زیر ۵ مگابایت بماند.
-* `labels` جایی است که شما (انسان) تصمیم نهایی را ثبت می‌کنید؛ فقط همان ردیف‌ها
-  به `train/` راه پیدا می‌کنند.
-
-بازنشانی کامل: `npm run db:wipe` (فایل `wipe.sql`) — فهرست منابع هم می‌رود، پس
-اول فکر کنید؛ برای «فقط شمارنده‌ها» endpoint `/api/counters/reset` هست.
-
----
-
-## ۳) رازها (secret) — هیچ‌کدام در git نمی‌آیند
-
-```bash
-npx wrangler secret put ADMIN_TOKEN      # برای نوشتن/کنترل از پنل
-npx wrangler secret put EXPORT_TOKEN     # فقط برای مسیر /api/export/* (به آپلودر می‌دهید)
-npx wrangler secret put CF_API_TOKEN     # اختیاری: خواندن مصرف واقعی از GraphQL
-npx wrangler secret put CF_ACCOUNT_ID    # اختیاری: با token بالا
-npx wrangler secret put CF_D1_ID         # اختیاری: شناسهٔ D1 برای اندازهٔ دقیق فایل
-npx wrangler secret put UPLOAD_WEBHOOK_URL  # اختیاری: اعلام بستهٔ آماده به یک URL
-```
-
-اگر `ADMIN_TOKEN` تنظیم نشود، API باز است (مثل v2) — روی پروژه‌ای که cron دارد
-**حتماً** بگذارید. `EXPORT_TOKEN` اگر تنظیم نشود، همان `ADMIN_TOKEN` پذیرفته می‌شود.
-
-برای آپلودر (روی ماشین خودتان، نه در Worker):
-
-```bash
-export QS_API="https://qscanner-rag.<subdomain>.workers.dev"
-export QS_EXPORT_TOKEN="<EXPORT_TOKEN>"
-export HF_REPO="<username>/qscanner-rag-data"
-export HF_TOKEN="<hf_... با مجوز Write>"
-```
-
----
-
-## ۴) هدف‌ها (چه چیزی پیدا کنیم)
-
-هدف‌ها در جدول `targets`اند و از پنل یا API قابل‌تغییرند:
-
-```bash
-npm run db:seed                        # کاشت ۹ هدف پیش‌فرض (محلی: --local)
-node tools/seed-targets.mjs --remote
-node tools/seed-targets.mjs --print-sql        # فقط SQL را ببین
-node tools/seed-targets.mjs --remote --extra my-targets.json
-curl -X POST $QS_API/api/targets -H "authorization: Bearer $QS_EXPORT_TOKEN" \
-  -d '{"key":"aluminium","label":"پروفیل آلومینیوم","keywords":["پروفیل آلومینیوم","ورق آلومینیوم"],"category":"nonferrous","priority":80}'
-```
-
-هر هدف: `keywords` (فارسی)، `synonyms` (لاتین)، `negatives` (حذف‌کنندهٔ ابهام مثل
-«قرص آهن»، «MDF کابینت»)، `parts` (کدام نماها: ۰ سایت، ۱ شبکهٔ اجتماعی، ۲ داخلی)،
-`per_cycle` (چند پرسش در هر چرخه)، `harvest_interval_hours`.
-
-> ⚠️ **فارسی و regex:** همهٔ الگوهای واژگانی باید از `normRe()` ساخته شوند و روی
-> متنِ `normalizeText()` تست شوند (آ←ا، ي←ی، حذف ZWNJ). اگر مستقیم
-> `/قیمت/` بنویسید و متن نرمال‌شده را بسنجید، **بی‌صدا هیچ‌وقت match نمی‌کند**.
-> همین باگ چهار آزمون را قرمز کرد و در `src/{lex,targets,clean}.js` اصلاح شد.
-
----
-
-## ۵) اجرای محلی
-
-```bash
-npx wrangler dev --local --ip 0.0.0.0 --port 8788
-# پنل: http://127.0.0.1:8788/   API: /api/status
-curl -X POST localhost:8788/api/cycle/start -d '{}'      # صف کشف بساز
-curl -X POST localhost:8788/api/scan/trigger -d '{"force":true}'   # یک تیک اجباری
-curl "localhost:8788/api/engines/probe"                  # وضعیت زندهٔ موتورها
-```
-
-کرون در حالت dev خودکار اجرا نمی‌شود؛ با همان `scan/trigger` یا
-`curl "localhost:8788/cdn-cgi/handler/scheduled"` دستی بزنید.
-
-اگر موتورهای جست‌وجو از بستر شما بلاک بودند، برای آزمودن بقیهٔ مسیر:
-
-```bash
-npx wrangler d1 execute qscanner_rag --local --file=tools/dev-fixture.sql
-curl -X POST localhost:8788/api/scan/trigger -d '{"force":true,"phase":"rag"}'
-curl -X POST localhost:8788/api/export/pack -d '{}'
-python3 tools/hf_upload.py --api http://127.0.0.1:8788 --dry-run --staging /tmp/hf
-```
-
----
-
-## ۶) آزمون‌ها
-
-```bash
-npm test
-```
-
-۸ فایل، همه بدون شبکه (اگر جایی `fetch` صدا زده شود، آزمون صریحاً می‌شکند نه اینکه
-منتظر بماند). پوشش اصلی:
-
-* `pipeline.test.js` — کشف → برداشت → پاک‌سازی → چانک → بسته → payload → **ack**:
-  ثابت می‌کند بعد از ack ردیف‌های payload رفته‌اند ولی **همهٔ شمارنده‌ها و
-  `sources` سر جایشان‌اند**، بودجهٔ زیردرخواست رعایت می‌شود، و تیک بی‌کار
-  هیچ درخواست خروجی نمی‌زند.
-* `api.test.js` — قرارداد پنل: پنج عدد، فیلتر `state` منابع، ۴۰۱ بدون توکن،
-  تغییر `upload_hours` (و کلیپ‌شدن مقدار نامعتبر)، NDJSON بودن payload،
-  قفل‌شدن ردیف در بسته، و اینکه شمارندهٔ آپلود **فقط** از گزارش آپلودر پر می‌شود.
-* `clean/rag/engines/classify/targets/util` — واحد.
-
----
-
-## ۷) دیپلوی
-
-```bash
-npm run deploy            # = npx wrangler deploy
-```
-
-* کرون: `*/5 * * * *` (`[triggers]`) — هر ۵ دقیقه یک برش کوچک.
-* پنل از `public/` سرو می‌شود و `/api/*` اول به Worker می‌رسد (`run_worker_first`).
-* آدرس: `https://qscanner-rag.<subdomain>.workers.dev` — همان را در `QS_API` بگذارید.
-* لاگ زنده: `npx wrangler tail` یا `curl $QS_API/api/tail`.
-
----
-
-## ۸) دیتاست Hugging Face — قدم‌به‌قدم
-
-### ۸.۱) توکن
-
-1. به `https://huggingface.co/settings/tokens` بروید → **New token** → نوع **Write**.
-2. اسمش را مثلاً `qscanner-write` بگذارید و کپی کنید (`hf_...` شروع می‌شود).
-3. روی ماشین خودتان: `export HF_TOKEN=hf_...` یا `huggingface-cli login`.
-
-> این توکن **هیچ‌وقت** در repo، `wrangler.toml` یا پنل ذخیره نشود. فقط در
-> متغیر محیطیِ ماشینِ آپلودر. Worker اصلاً نباید آن را ببیند (آپلودر بیرون از Worker کار می‌کند).
-
-### ۸.۲) ساخت دیتاست
-
-> ⚠️ **Space نه، Dataset بله.** صفحهٔ `huggingface.co/new-space` (با انتخاب SDK مثل
-> Static/Gradio) برای میزبانی اپ است و ربطی به دادهٔ ما ندارد. اگر اشتباهی آنجا هستید،
-> نیازی به ساختن چیزی نیست: آپلودر خودش ریپو را با `repo_type="dataset"` می‌سازد
-> (و با `--public` عمومی، وگرنه خصوصی). ساخت دستی فقط برای این است که License/توضیح‌ها
-> را از اول خودتان تنظیم کنید. آدرس پروفایل‌تان را ببینید تا نام فضا دقیق باشد
-> (مثلاً `AliErfun`) — `--repo AliErfun/<name>`.
-
-1. `https://huggingface.co/new-dataset`
-2. **Owner**: حساب خودتان — **Repo name**: `qscanner-rag-data`
-3. **Private** را روشن بگذارید (پیش‌فرض آپلودر هم خصوصی است). تا وقتی داده
-   انسانی‌سازی نشده، عمومی‌اش نکنید.
-4. License: اگر قصد انتشار دارید `other` + توضیح منبع‌محور؛ فعلاً مهم نیست.
-5. **Create dataset**. لازم نیست دستی پوشه بسازید؛ آپلودر ساختار را می‌ریزد.
-
-### ۸.۳) ساختار لایه‌ها (چهار لایه، جدا از هم)
+## ۳) معماری
 
 ```
-data/raw/<category>/<YYYY-MM-DD>.jsonl      برداشت خام (فقط حذف داده حساس)
-data/clean/<category>/<YYYY-MM-DD>.jsonl    پاک‌سازی‌شده + طبقه‌بندی + کیفیت + منشأ
-data/rag/<category>/<YYYY-MM-DD>.jsonl      چانک‌ها + هدر استناد + embedding (یا null)
-data/train/<category>/<YYYY-MM-DD>.jsonl    نمونهٔ آموزشی — فقط تأییدشدهٔ انسانی
+            ┌──────────────── Cloudflare Worker: qscanner-rag ────────────────┐
+cron */5 ──►│ runTick: search → harvest → rag → export → idle (یک فاز/تیک)  │
+            │   runDiscoverySlice  runHarvestSlice  runRagSlice   packBatch   │
+            │        │                  │                │             │      │
+            │        ▼                  ▼                ▼             ▼      │
+            │   sources/search_tasks   docs(raw)      chunks    export_batches(open)
+            │                                                          ▲       │
+  GET /api/* (توکن) ──────────────────── پنل public/index.html ──────┘       │
+  GET /  (اگر قفل روشن باشد → فرمِ ورود، access.js + PANEL_KV)                 │
+            └────────────────────────────────────────────────────────────────┘
+                              │ GET /api/export/payload  (NDJSON صفحه‌ای + manifest)
+                              ▼
+            GitHub Actions: hf-upload.yml (cron */10) → tools/hf_upload.py
+                              │  upload_folder → commit → خواندنِ sha از راه دور → uploaded → ack
+                              ▼
+            Hugging Face: AliErfun/AAIP-iron-data   (raw | clean | rag | train + README.md)
 ```
 
-* دسته‌بندی از خودِ رکورد می‌آید (`price_list`, `supplier_ad`, `specs`, …).
-* تاریخ از `scanned_at` ردیف است، نه زمان آپلود — تا دادهٔ یک روز در یک فایل بماند.
-* هر رکورد پوششِ مشترک دارد: `id, scanned_at, updated_at, source, target, category,
-  schema_version, validation_status`.
-* `raw` عمداً «عینِ برداشت» نیست: تنها تبدیلِ مجاز حذف تماس/کلید است
-  (`contact_redaction: "publication"`) و همین در خودِ رکورد اعلام شده.
+سه جزء مستقل که همدیگر را فقط با HTTP+D1 می‌بینند: **Worker** تولید می‌کند، **Actions** ارسال می‌کند،
+**پنل** تماشا/دستور می‌دهد. حافظهٔ مشترک ندارند؛ همه‌چیز از D1 و `meta` خوانده می‌شود.
 
-### ۸.۴) اجرای آپلودر
+## ۴) مدلِ داده (D1 — ۹ جدول، ۱۵ نمایه)
 
-```bash
-# ۱) خشک: فقط ببینید چه ساخته می‌شود
-python3 tools/hf_upload.py --api $QS_API --token $QS_EXPORT_TOKEN --dry-run
-
-# ۲) واقعی
-python3 tools/hf_upload.py --api $QS_API --token $QS_EXPORT_TOKEN --repo $HF_REPO
-
-# ۳) با embedding (لایهٔ rag را از null درمی‌آورد)
-python3 tools/hf_upload.py --repo $HF_REPO \
-  --embed-model sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
-
-# ۴) نمونه‌های پیش‌نویس هم بروند (فقط برای آزمایش؛ وگرنه train خالی می‌ماند)
-python3 tools/hf_upload.py --repo $HF_REPO --include-draft-train
-```
-
-**اگر `HTTP 403` با `Error 1010 (browser_signature_banned)` دیدید:** فیلتر Cloudflare
-روی دامنهٔ `*.workers.dev` یوزرAgent پیش‌فرض `urllib` را بلاک می‌کند (این خطا از سمت
-Worker است، نه Hugging Face). آپلودر خودش UA مشخصی می‌فرستد؛ اگر منطقه‌ای سخت‌گیرتر بود:
-
-```bash
-python3 tools/hf_upload.py --api $QS_API --token $QS_EXPORT_TOKEN --dry-run \
-  --user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126 Safari/537.36"
-```
-
-دنبال‌کردنِ همان اسکریپت با cron ماشین خودتان (نه Worker) ساده‌ترین روش است:
-
-```cron
-15 4 * * *  cd ~/qscanner-rag && /usr/bin/python3 tools/hf_upload.py --repo <you>/qscanner-rag-data >> ~/qs-upload.log 2>&1
-```
-
-ریتم بسته‌بندی را از پنل (یا `POST /api/config {"upload_hours": 12}`) تنظیم کنید؛
-Worker فقط بسته می‌سازد، **ارسال را شما انجام می‌دهید**.
-
-### ۸.۵) ترتیبِ ایمنیِ آپلود (چرا ack آخر است)
-
-```
-GET  /api/export/pack        یک‌بار و idempotent؛ اگر بستهٔ بازی باشد همان را می‌دهد
-GET  /api/export/payload     NDJSON؛ خط آخر manifest (شمارنده‌های هر صفحه + done/next_offset)
-… بررسی محلی: verify() در آپلودر: تعداد رکورد، نبود تکرار، پرنبودن متن …
-POST /api/export/uploaded    records/bytes/sha256 — همین اعداد در شمارنده می‌نشینند
-POST /api/export/ack         فقط حالا payload از D1 پاک می‌شود
-```
-
-* اگر هر قدمی بخورد، آپلودر `POST /api/export/fail` می‌زند و ردیف‌ها دوباره
-  «آمادهٔ ارسال» می‌شوند (داده از بین نمی‌رود).
-* ackِ بسته‌ای که `uploaded` نشده باشد، شمارندهٔ آپلود را **تورم نمی‌دهد**
-  (`reported: false`)؛ یعنی عدد «آپلودشده» در پنل همیشه عددِ واقعیِ آپلودر است.
-* `docs` با `status='duplicate'/'rejected'` پاک نمی‌شوند (پنجرهٔ تکراری‌زدایی
-  و سابقهٔ ممیزی لازم است).
-* **بازسازی نمایهٔ RAG فقط بعد از ack**: تا وقتی بسته تأیید نشده، دادهٔ تازه را
-  به نمایهٔ بازیابی اضافه نکنید.
-
-### ۸.۶) برچسب انسانی (راه‌بردن از auto_draft)
-
-```bash
-curl -X POST $QS_API/api/labels -H "authorization: Bearer $QS_EXPORT_TOKEN" \
-  -d '{"doc_id":128,"category":"price_list","subcategory":"rebar","verdict":"keep","reviewer":"ali","note":"با تابلوی قیمت مطابقت دادم"}'
-```
-
-* `validation_status` آن ردیف به `human_verified` و `validated_by` به `human:ali` عوض می‌شود
-  و ردیف‌های `train` آن **verified** می‌شوند → آپلودر خودکارشان می‌گیرد.
-* دستهٔ ماشین پاک نمی‌شود: `category` (انسانی) در کنار `category_auto` (ماشین) می‌ماند،
-  تا بعداً بتوان دید ماشین چقدر خطا داشته.
-* اگر ردیفی قبلاً رد شده بود، `verdict:"keep"` او را به ابتدای صف ارسال برمی‌گرداند
-  (نه به وسط بستهٔ بازِ در جریان).
-
-### ۸.۷) خودکارسازی کامل (GitHub Actions) — و کنترل دستی
-
-فایل `.github/workflows/hf-upload.yml` همان `tools/hf_upload.py` را اجرا می‌کند.
-چرا اینجا و نه داخل Worker؟ چون توکن Hugging Face نباید به Worker برسد ( Worker
-همان‌طور که در §۱۱ آمده فقط بسته می‌سازد) و چون نصب `sentence-transformers`/
-`huggingface_hub` در Worker مقدور نیست.
-
-**یک بار تنظیم (همین):**
-
-```bash
-# رازها (از آدرس مخزن → Settings → Secrets and variables → Actions → New repository secret)
-HF_TOKEN         # hf_... با مجوز Write
-QS_EXPORT_TOKEN  # همان توکن export پنل
-QS_ADMIN_TOKEN   # توکن admin پنل (فقط برای «تنظیم ریتم» لازم است)
-```
-
-**رفتار خودکار:** هر ۱۰ دقیقه یک runner بیدار می‌شود و `--only-when-due` می‌زند.
-یعنی:
-
-- اگر `next_upload_at` نرسیده باشد و بستهٔ بازی هم نباشد → هیچ کاری نمی‌کند (خروج ۰).
-- اگر Worker بسته‌ای باز ساخته باشد → **همان را می‌برد** (وگرنه ردیف‌های قفل‌شده
-  تا ابد معلق می‌ماندند).
-- اگر وقتش رسیده باشد → خودش pack می‌کند، می‌خواند، آپلود و ack می‌زند.
-
-پس «ریتم» همان فیلد **بازهٔ آپلود (ساعت)** در پنل است؛ لازم نیست cron را دست بزنید.
-
-**کنترل دستی (هر سه از همان‌جا):**
-
-| خواسته | کار |
-|---|---|
-| همین حالا برو | Actions → *Run workflow* → `mode: auto` با یک `upload_hours=1` موقت، **یا** خط فرمان: `gh workflow run hf-upload.yml -f mode=dry` برای پیش‌نمایش |
-| فقط یک بستهٔ خاص | `mode: one` + `batch: 7` |
-| پیش‌نمایش بدون آپلود | `mode: dry` |
-| تغییر زمان‌بندی | فیلد «بازهٔ آپلود» در پنل، یا همان *Run workflow* → `upload_hours: 6` |
-| فرستادن پیش‌نویس‌های train | تیک `include_draft` |
-| پرکردن embedding | تیک `embed` |
-
-از خط فرمان هم همین است:
-
-```bash
-gh workflow run hf-upload.yml -R alisport1384/qscanner-rag -f mode=dry
-gh run watch -R alisport1384/qscanner-rag
-```
-
-اگر آپلود در میانه خراب شود، بسته `failed` می‌شود و ردیف‌ها به صف برمی‌گردند
-(§۸.۵) — یعنی اجرای بعدی از سرِ همان داده ادامه می‌دهد، بدون تکرار و بدون سوختن رکورد.
-
-### ۸.۸) هر کلید کجا زندگی می‌کند (و چرا توکن HF داخل Worker نیست)
-
-| کلید | کجا | چرا آنجا | اگر اشتباه‌جا برود |
-|---|---|---|---|
-| `ADMIN_TOKEN` | **Cloudflare → Worker secret** | احراز پنل/`/api/*`؛ هر لحظه از پنل لازم است | — |
-| `EXPORT_TOKEN` | **Cloudflare → Worker secret** | توکنِ *خواندنیِ* بسته برای آپلودر؛ فقط pack/payload/uploaded/ack/fail را باز می‌کند | — |
-| `CF_API_TOKEN`/`CF_ACCOUNT_ID`/`CF_D1_ID` | **Cloudflare → Worker secret** | فقط برای آمار مصرف D1 در `/api/usage` | — |
-| `HF_TOKEN` | **فقط GitHub Actions secret** (`HF_TOKEN`) | نوشتن روی حساب شما؛ هیچ نیازی نیست Worker آن را ببیند | اگر داخل Worker برود: هر کسی که به پنل/یک endpoint آسیب‌پذیر دسترسی پیدا کند، حقِ نوشتن روی حساب HF شما را دارد. Worker یک endpoint عمومی روی `*.workers.dev` است. |
-| `QS_EXPORT_TOKEN`, `QS_ADMIN_TOKEN` | **GitHub Actions secret** | همان توکن‌های Worker، برای step «تنظیم ریتم» | — |
-
-یعنی **نه**، لازم نیست کلید HF را در اسکنر ذخیره کنید؛ و عمداً هم این‌طور نباشد.
-اسکنر هیچ‌وقت مستقیم به HF وصل نمی‌شود — فقط بسته را می‌چیند و منتظر می‌ماند.
-
-#### اگر توکن HF باطل/منقضی شد چه می‌شود (هیچ داده‌ای نمی‌سوزد)
-
-ترتیب ایمن در `tools/hf_upload.py` این است — و هر پله قبل از پلهٔ بعدی شکست می‌خورد:
-
-1. `check_hf_deps()` — نبودِ `huggingface_hub` را با پیامِ نصب می‌گوید (نه ModuleNotFoundError خام).
-2. دروازهٔ ریتم: اگر چیزی برای ارسال نباشد، **خروج ۰**. پس cron با توکنِ خراب هم
-   قرمز نمی‌شود؛ اجرای بی‌کار، خطا نیست. (این قبلاً برعکس بود و هر ۱۰ دقیقه یک
-   اجرای قرمز می‌ساخت.)
-3. `check_hf_token()` — `whoami-v2`: صراحتاً می‌گوید توکن خالی/غیرASCII/ردشده است یا
-   فضای `--repo` با دارندهٔ توکن نمی‌خواند.
-4. آپلود با سه تلاش و بازگشت برای خطاهای گذرا (`transient_error`: ۴۲۹/۵xx/تایم‌اوت/قطعی).
-5. `check_remote()` — فهرست راه دور با اندازهٔ محلی مقایسه می‌شود؛ اگر حتی یک فایل
-   نایاب یا ناهماندازه بود، **ack فرستاده نمی‌شود**.
-6. تازه بعد `uploaded` و `ack`.
-
-نتیجه: با توکنِ باطل، مرحلهٔ ۳ work را متوقف می‌کند → بسته `open` می‌ماند، ردیف‌ها در D1
-دست‌نخورده‌اند، و پس از درست‌کردن توکن اجرای بعدی همان بسته را می‌برد. تنها هزینه،
-تأخیر است. اگر خودِ آپلود نصفه بماند، بسته `failed` و ردیف‌ها به صف برمی‌گردند (§۸.۵).
-
-#### عوض‌کردنِ توکن (چرخش) — دو دقیقه، بدون تغییر کد
-
-```bash
-# ۱) توکن تازه در https://huggingface.co/settings/tokens (نوع Write یا Fine-grained + repo.write)
-# ۲) در GitHub: Settings → Secrets and variables → Actions → repository secrets → HF_TOKEN → Update
-#    (یا با gh):
-gh secret set HF_TOKEN -R alisport1384/qscanner-rag < newtoken.txt
-# ۳) تأیید سریع از همین‌جا (بدون pack و بدون ack):
-python3 tools/hf_upload.py --api https://qscanner-rag.alisport1384.workers.dev \
-  --token <EXPORT_TOKEN> --repo AliErfun/AAIP-iron-data --dry-run --force
-```
-
----
-
----
-
-### ۸.۹) قفلِ ورود پنل (روی KV) و خودآزمایی
-
-قفل **فقط دیدنِ صفحهٔ پنل** را می‌گیرد — «فقط ورود، نه ای‌پی‌آیِ داده‌ها»:
-
-| مسیر | با قفلِ روشن |
-|---|---|
-| `/` ، `/index.html` ، `/panel` ، `/panel/` | بدون کوکیِ نشست → فرمِ ورود؛ با کوکی → پنل |
-| `/api/*` (وضعیت، کانون، بسته‌بندی، ack…) | **بی‌تغییر** — با توکن کار می‌کند، بدون توکن همان ۴۰۱/بازِ قبل |
-| کرونِ Worker و GitHub Actions | نمی‌بینندش؛ هیچ مرحلهٔ دستی به اسکن/آپلود اضافه نمی‌شود |
-
-روشن/خاموش‌کردن (یک‌بار، با توکن admin):
-
-```bash
-# گذاشتنِ رمز (حداقل ۸ نویسه)
-curl -sS -X POST "$BASE/api/access" -H "authorization: Bearer $ADMIN" \
-     -H 'content-type: application/json' -d '{"password":"…"}'
-
-# وضعیت / برداشتنِ قفل
-curl -sS "$BASE/api/access" -H "authorization: Bearer $ADMIN"
-curl -sS -X DELETE "$BASE/api/access" -H "authorization: Bearer $ADMIN"
-```
-
-- ذخیره روی **KV** `PANEL_KV` با کلید `panel:pass`+`word` (در wrangler.toml ساخته شده؛ اگر KV نباشد
-  خودش به `meta.panel_password` در D1 می‌افتد). **خودِ رمز هیچ‌جا ذخیره نمی‌شود** — فقط
-  `pbkdf2$150000$<salt32B>$<hash32B>`.
-- نشست: کوکی `qs_panel=<exp>.<hmac>`، `HttpOnly; SameSite=Lax; Max-Age=2592000` (۳۰ روز).
-  بی‌حالت است؛ یعنی «خروج» کوکی را پاک می‌کند اما امضای نشست تا ۳۰ روز معتبر می‌ماند.
-  ابطالِ **همگانی** با چرخشِ `ADMIN_TOKEN` یا ست‌کردنِ `PANEL_GATE_VERSION` انجام می‌شود
-  (کلیدِ HMAC همین‌هاست) — یا با `DELETE /api/access`.
-- سفتی در برابر دسترس‌پذیری: اگر `gateStatus` خطا بدهد دروازه **باز** می‌ماند (پنل نباید
-  با یک اختلال KV بی‌دسترس شود). این انتخابِ آگاهانه‌ای است، نه باگ.
-- محدودکننده: ۶ تلاشِ ناموفق در ۱۵ دقیقه برای هر `cf-connecting-ip` → `429` با
-  `Retry-After`ِ واقعی (شمارش از اولین تلاشِ ناموفق).
-
-خودآزمایی (همان چیزی که «نمی‌خوام آپلود به خطا بخوره» لازم دارد):
-
-```bash
-curl -sS "$BASE/api/export/preflight" -H "authorization: Bearer $EXPORT"   # یا بعد از ورودِ پنل، بی‌توکن
-```
-
-۱۵ چراغ: بایندهای D1/KV/assets، نوشتنِ واقعی روی D1 و KV (ردیفِآزمایی خودش پاک می‌شود)،
-ست‌بودنِ توکن‌ها، وضعیتِ قفل، تازگیِ تیکِ کرون، سقف‌های پلن، سلامتِ موتورهای جست‌وجو،
-ریتم بسته‌بندی، **گیر‌کردنِ بسته** (`upload.loop` قرمز اگر بستهٔ `open` بیشتر از ۲۴ ساعت
-بماند، با دستورِ بازگردانی)، آخرین خطای آپلود، و صف‌ها/چانک‌های بی‌سند.
-`needs_you` وقتی «هیچ» است که همه‌چیز سبز باشد؛ در غیر این صورت `fixes` لیستِ کارِ مشخص است.
-`/api/preflight` همان چیز را می‌دهد. توکنِ HF خوانده یا نمایش داده **نمی‌شود** (Worker
-اصلاً آن را ندارد — بخش ۸.۸).
-
-> ⚠️ یک تلهٔ واقعی: در wrangler ۴.x بخش `[assets]` به‌تنهایی `env.ASSETS` نمی‌سازد؛ باید
-> `binding = "ASSETS"` نوشته شود. چون «/» را داخل `run_worker_first` گذاشته‌ایم، بدون آن خط
-> پنل سرو نمی‌شد (فقط متنِ fallback برمی‌گشت). چراغِ `binding.assets` در preflight همین را
-> قرمز می‌کند.
-
-## ۹) پنل: پنج عدد و بقیهٔ چیزها
-
-پنج عدد اصلی: **کشف‌شده**، **ثبت‌شده**، **پاک‌سازی‌شده و آماده**، **آپلودشده به HF**،
-**در حال پردازش**. سه تای اول و چهارمی از جدول `counters` (انباشته و ماندگار) و
-تای پنجم از شمارش زندهٔ صف D1 است.
-
-نگهبان‌ها این آستانه‌ها را دارد (خروجی `/api/status → guards`):
-
-| مورد | آستانهٔ توقف | سقف پلن رایگان |
+| جدول | نقش | ستون‌های کلیدی |
 |---|---|---|
-| حجم D1 | ۴۲۰ MB | ۵۰۰ MB |
-| نوشتن ردیف/روز | ۸۲K | ۱۰۰K |
-| خواندن ردیف/روز | ۴٫۲M | ۵M |
-| درخواست Worker/روز | ۸۵K | ۱۰۰K |
-| زیردرخواست هر تیک | ۲۶ (کد شده) | ۵۰ |
-| پشت‌پای ردیفِ آماده | `MAX_PENDING_DOCS` (۴۰۰۰) | — |
+| `meta` | حالت، تنظیمات، مصرفِ روزانه، پشتیبانِ قفل | `key`: `scanner_config` • `scanner_state` • `usage_daily` • `engine_stats` • `host_cooldowns` • `panel_password` |
+| `counters` | شمارنده‌های تجمعی (پنج عدد پنل) | `name` (۲۰ نامِ ثابت در `COUNTER_NAMES`) • `value` |
+| `targets` | هدف‌های کشف (میلگرد، ورق، تیرآهن، …) | `key` • `keywords` • `synonyms` • `negative` • `part` • `enabled` • `cycle_id` |
+| `sources` | هر میزبان/کانال | `key` • `url` • `kind` • `state` • `readable` • `priority` • `verify_tries` • `next_harvest_at` • `last_error`(→`note`) |
+| `search_tasks` | صفِ پرسش‌ها | `query` • `provider` • `status` • `attempts` • `due_at` |
+| `docs` | هر سند = یک صفحه | `doc_key` • `content_hash` • `sig` • `status` • `quality` • `category` • `batch_id` • `text_len` • `raw_len` |
+| `chunks` | قطعه‌های استنادپذیر | `chunk_key` • `doc_id` • `idx` • `n_chunks` • `est_tokens` • `overlap_chars` • `batch_id` |
+| `labels` | برچسبِ انسانی | `doc_id` • `verdict` • `category` • `answer` • `note` • `reviewer` |
+| `export_batches` | بسته‌های ارسال | `status` • `records` • `docs_rows` • `chunks_rows` • `bytes` • `sha256` • `layers` • `packed_at` • `uploaded_at` • `acked_at` • `purged_rows` • `note` |
 
-وقتی نگهبان «blocked» بگوید، کرون کار را متوقف می‌کند؛ برای `d1_storage` اول یک
-بار **خودکار** payloadِ انباشته را پاک‌سازی/بسته‌بندی می‌کند و دوباره چک می‌کند.
+قاعدهٔ طلایی: `docs.batch_id` / `chunks.batch_id` **قفلِ بسته** است. تا یک ردیف در بستهٔ `open`/`uploaded`
+است به بستهٔ دیگری نمی‌رود؛ با `failBatch` آزاد می‌شود (§۱۶.۴). جدولِ `sources` ستونِ `last_error` ندارد
+و خطا در `note` می‌نشیند؛ `export_batches` هم ستونِ `state` ندارد و نامِ درست `status` است.
 
----
+## ۵) عمرِ یک سند
 
-## ۱۰) عیب‌یابی
+| # | فاز | تابع (فایل) | ورودی ← خروجی | سقفِ هر تیک (var) |
+|---|---|---|---|---|
+| ۱ | کشف | `runDiscoverySlice` (finder.js) | `search_tasks` → نتایجِ موتور → `sources` با `state='new'` | `SEARCH_QUERIES_PER_TICK=3` |
+| ۲ | راستی‌آزمایی | `judgePage` (verifier.js) + `isDirectoryHost`/`classifyLink` | خواندنِ یک صفحهٔ نمونه → `state='ok'` یا `rejected` | `VERIFIES_PER_TICK=5` |
+| ۳ | برداشت | `runHarvestSlice` (harvest.js) | HTML → `page.text` + `raw_head` → `docs` با `status='raw'` | `HARVEST_PER_TICK=3` • timeout `FETCH_TIMEOUT_MS=9000` |
+| ۴ | پاک‌سازی/طبقه‌بندی | `processRawDoc` (pipeline.js) | `scrub` → `classifyDoc` → `qualityScore` → `ready` / `rejected` / `duplicate` | `RAG_DOCS_PER_TICK=3` • آستانه `MIN_READY_QUALITY=0.34` |
+| ۵ | قطعه‌بندی | `runRagSlice` → `chunkText`/`chunkRecord` (rag.js) | `chunks` تازه + کلیدها در `meta` | همان `RAG_DOCS_PER_TICK=3` |
+| ۶ | بسته‌بندی | `packBatch` (export.js) | `batch_id=0 AND status='ready'` → بستهٔ `open` | `EXPORT_ROWS_PER_BATCH=500` • فقط اگر `dueUpload` |
+| ۷ | سروِ payload | `batchPayload` (export.js) | NDJSON صفحه‌ای (`offset`، `limit ≤ 1000`) + manifest | — |
+| ۸ | ارسال | `upload_to_hf` (tools/hf_upload.py) | payload → JSONL در `hf-staging/<batch>/` → `upload_folder` | ۳ تلاش با backoff |
+| ۹ | تأییدِ راه دور | `check_remote` (همان فایل) | مقایسهٔ اندازه/تعداد با `https://huggingface.co/api/datasets/<repo>/tree/main?recursive=true` | — |
+| ۱۰ | ack | `ackBatch` (export.js) | `status='acked'` + پاک‌شدنِ ردیف‌ها + شمارنده‌ها (`records_uploaded` و…) | — |
 
-| نشانه | معنی / کار |
-|---|---|
-| `engines: no_parse` یا HTTP ۲۰۲ | DuckDuckGo چالش فرستاده؛ چند دور صبر کنید (کول‌داون خودش فعال می‌شود) و `/api/engines/probe` را بزنید |
-| `timeout` روی gerdoo/zarebin | از egress بعضی مناطق جواب نمی‌دهد؛ در `SEARCH_PROVIDERS` غیرفعالش کنید (`enabled: false`) |
-| `searches_run` بالا، `sources_confirmed` صفر | پرسش‌ها نتیجهٔ بی‌ربط می‌دهند → `negatives` هدف را پر کنید |
-| `ready: 0` ولی `docs_raw > 0` | فاز rag نخورده؛ `POST /api/scan/trigger {"phase":"rag"}` |
-| بستهٔ `open` مانده و آپلودر نکشیده | `GET /api/export/payload?batch=N` دستی؛ اگر خراب بود `POST /api/export/fail` |
-| `sources_due_harvest` صفر برای همیشه | `next_harvest_at` آینده است؛ `harvest_hours` را کوتاه کنید |
-| `403` + `error code 1010` از آپلودر | UA پیش‌فرض Python بلاک است؛ `--user-agent` (بخش ۸.۴) |
-| در خروجی، تگ HTML یا `{ … ; }` CSS دیده‌اید | نسخهٔ Worker قدیمی است؛ `npx wrangler deploy` بعد بسته را `fail` کنید، `next_harvest_at=0` بگذارید و دوباره برداشت کنید (پاک‌سازی در زمانِ برداشت است، نه زمانِ دانلود) |
-| D1 بزرگ شده | `ack` نزده‌اید (payload می‌ماند) یا `sources` بیش از حد؛ `/api/sources/purge {"mode":"older","months":6}` |
+`runTick` (tick.js) یک فاز را در هر تیک انجام می‌دهد و با `TICK_BUDGET_MS=120000` یا
+`MAX_SUBREQUESTS_PER_TICK=26` متوقف می‌شود؛ خلاصه در `meta.scanner_state.last_tick_summary` می‌نشیند
+و پنل همان را نشان می‌دهد. `TICK_PHASES` ترتیبِ فازها را ثابت می‌کند.
 
----
+## ۶) پاک‌سازی — چرا و چطور
 
-## ۱۱) آنچه عمداً انجام نمی‌دهد
+هر قانون یک باگِ واقعیِ ميدانی را بسته است.
 
-* **متن برداشت‌شده هیچ‌وقت دستور نیست.** در چانک‌ها به‌صورت دادهٔ نقل‌قول‌شده
-  (`"""…"""`) می‌آید و در prompt آموزشی هم «متن منبع» برچسب خورده است.
-* **اعتبارسنجی قالب ≠ اعتبارسنجی محتوا.** `validation_status: format_validated`
-  یعنی «ساختار درست است»، نه «درست است».
-* **هیچ حداقل اندازه‌ای برای دیتاست تضمین نمی‌شود.** اگر داده کم است، لایهٔ
-  `train/` خالی می‌ماند؛ این نتیجهٔ درست است، نه باگ.
-* **LoRA/QLoRA باز هم بار کاملِ بیس را می‌خواهد** — برای Qwen-7B روی CPU
-  فاین‌تیونینگِ واقعی مناسب نیست؛ اول throughput را روی یک زیرمجموعهٔ کوچک اندازه بگیرید.
-* **`train` از چانک واقعی ساخته می‌شود** (نه برشی از کل متن) تا همان چیزی را
-  ببیند که نمایهٔ RAG بازیابی می‌کند؛ با این حال تا برچسب انسانی نخورده
-  `auto_draft` است و پیش‌فرض به HF نمی‌رود.
+| قانون | کجا | چرا |
+|---|---|---|
+| حذفِ تگ با رجیکسِ **کرانه‌دار** و `stripSilentBlocks` برای `<script>/<style>` | `stripMarkup` (clean.js)، `verifier.js` | HTMLِ واقعیِ CMSها رجیکسِ حریص را می‌شکست و ۲۸ خطِ زباله می‌گذاشت؛ حالا اگر کرانه رد شد، خط دور ریخته می‌شود نه اینکه کل سند خراب بماند |
+| `isCodeLine` + قاعدهٔ «خطِ دارای فارسی کد نیست» | clean.js | `{margin:0}`، `display:flex` و `!important` از CSS به بدنه می‌چکید (باقی‌ماندهٔ CSS: ۲۸ → ۰) |
+| حذفِ خط‌های تکراری روی **خطِ نرمال‌شده** | `dropBoilerplate` | یک منوی کناری ۱۶ بار در یک سند تکرار شده بود؛ تطبیقِ `normStr(line)` قبل از `scrub` |
+| خطِ فقط-تماس | `isContactOnlyLine` + `CONTACT_ONLY_RE` | فوترها («تلفن: ۰۲۱… نمبر: …»)؛ تبدیلِ رقمِ فارسی→لاتین، ردِ الگوی تاریخ، سپس ≥ ۹ رقمِ پشتِ هم |
+| حذفِ ناوبری/بنر/دانلودِ اپ | `dropBoilerplate` | منو و بنر محتوا نیست (نمونه: صفحهٔ تبلیغ «بله») |
+| سرخ‌کردنِ PII در **لبهٔ انتشار** | `pubText`/`pubBlock`، یادداشتِ `contact_redaction` | دادهٔ خام باید برای ممیزی دست‌نخورده بماند؛ پاک‌سازیِ زمانِ ذخیره بازگشت‌ناپذیر بود |
+| کیفیتِ چندآینه‌ای | `qualityScore` | طول، چگالی عدد، جدول، تاریخ، تازگی، نسبتِ فارسی؛ زیر `MIN_READY_QUALITY=0.34` → `rejected` |
+| شبه‌تکراری با MinHash | `signature`/`isNearDuplicate` | `MINHASH_PERM=8` روی خط‌های منظم‌شده، پنجره `DEDUP_WINDOW=600`، آستانه `DEDUP_MIN_SIMILARITY=0.72`؛ سندِ تکراری به بسته نمی‌رود |
+| تکرارِ دقیق | `content_hash` + `docKeyOf` | `docs_duplicate`؛ ردیفِ تکراری `status='duplicate'` با ارجاع |
+| زبان | `detectLang` | فقط فارسی پیش می‌رود |
 
----
+## ۷) قطعه‌بندی RAG و نمونه‌های آموزشی
 
-## ۱۲) چک‌لیست راه‌اندازی (خلاصه)
+- `chunkText` جمله‌محور است (`splitSentences`) تا جدولِ قیمت نصف نشود: `CHUNK_TARGET_CHARS=900`،
+  `CHUNK_OVERLAP_CHARS=140`، `CHUNK_MIN_CHARS=200`، `MAX_CHUNKS_PER_DOC=20`.
+- `chunkHeader` به هر چانک «منبع/تاریخ/دسته» می‌چسباند تا استناد گم نشود.
+- `estimateTokens` محافظه‌کارانه: `chars / 2.2` (تخمینِ حروفِ فارسی به توکن).
+- `SCHEMA_VERSION` در هر رکورد است؛ تغییرِ ساختار = نسخهٔ تازه.
+- سه نوع نمونه: `TASK_CLASSIFY`، `TASK_GROUNDED_QA`، `TASK_UNCERTAINTY`؛ پاسخ‌ها فقط از
+  `draftTrainPair`/`pickEvidenceLine` ساخته می‌شوند و اگر `groundedOk` شواهد را کافی نبیند، جواب
+  «نمی‌دانم» است — نه توهّم.
+
+## ۸) لایه‌های دیتاست روی Hugging Face
+
+`EXPORT_LAYERS = ['raw','clean','rag','train']` — هر لایه یک config/زیرپوشه:
+
+| لایه | فایل | کاربرد |
+|---|---|---|
+| `raw` | `raw/docs.jsonl` | متنِ بدونِ سرخ‌کردن؛ فقط برای ممیزیِ خودِ سامانه |
+| `clean` | `clean/docs.jsonl` | پیش‌فرضِ continued-pretraining (پاک‌سازی + سرخ‌کردن + متاداده) |
+| `rag` | `rag/chunks.jsonl` | چانک‌های استنادپذیر برای retrieval |
+| `train` | `train/*.jsonl` | جفت‌های instruction/response؛ سهمِ `keep`شده‌ها با برچسبِ انسانی زیاد می‌شود |
+| — | `README.md` | کارتِ دیتاست (فارسی): روش، لایه‌ها، سقف‌ها، اخطارها |
+| — | `manifest.json` | `batch`، شمارها، `sha256` (از `manifestSignature`)، `schema`، `generated_at` |
+
+خواندن: `load_dataset("AliErfun/AAIP-iron-data", "rag", token=True)`.
+
+## ۹) قراردادِ ارسال — چرا ack آخرین کار است
+
+ترتیبِ اجباری در `tools/hf_upload.py`:
+
+۱. دروازهٔ ریتم (`--only-when-due`): اگر `dueUpload` بگوید نه **و** بستهٔ `open` نباشد → `exit 0` بی‌خطا.
+۲. `check_hf_deps()` و `check_hf_token()` (شکلِ توکن + تطبیقِ namespace با مخزن) — **پس از** دروازه، تا
+   کرونِ بی‌کار سبز بماند.
+۳. `GET /api/export/payload` صفحه‌ای → `hf-staging/<batch>/` (فایل‌های JSONL + manifest).
+۴. `upload_folder` با ۳ تلاش و backoff، فقط برای خطای گذرا (`transient_error`: ۴۲۹ / ۵xx / timeout؛
+   **هرگز** ۴۰۱/۴۰۴/۴۲۲ را تکرار نمی‌کند).
+۵. `check_remote()`: اندازه/تعدادِ فایل‌ها با درختِ `main` — جور نبود، ack **نه**.
+۶. `POST /api/export/uploaded` (گزارشِ `records`/`bytes`/`sha256`).
+۷. `POST /api/export/ack` → پاک‌شدنِ ردیف‌ها و شمارنده‌ها.
+
+- هر `SystemExit` در هر مرحله → `POST /api/export/fail` تا قفلِ ردیف‌ها آزاد شود. هیچ خطایی داده را گم نمی‌کند.
+- شمارنده‌ها فقط از گزارشِ آپلودر بالا می‌روند؛ ackِ بستهٔ گزارش‌نشده داده نمی‌سازد.
+- `--dry-run` مراحل ۳ تا ۷ را نمی‌سازد/نمی‌فرستد (پیش‌نمایشِ آمار).
+
+## ۱۰) خودکارسازی و ریتم
+
+| چیز | کجا | جزئیات |
+|---|---|---|
+| کرونِ Worker | `wrangler.toml` → `crons = ["*/5 * * * *"]` | هر ۵ دقیقه یک تیکِ تک‌فاز |
+| بسته‌بندی | `dueUpload` + `DEFAULT_UPLOAD_HOURS=24` (الان ۶ از پنل) | `meta.scanner_state.next_upload_at` |
+| ارسال | `.github/workflows/hf-upload.yml` با `cron: */10 * * * *` | `mode=auto` + `--only-when-due` |
+| ریتمِ دستی | `POST /api/config {"upload_hours":N}` • ورودیِ `upload_hours` در `workflow_dispatch` | ۱..۱۶۸ ساعت |
+| فوری | «بسته‌بندی حالا» (`POST /api/export/pack`) • `mode=one` با `batch=<id>` | بدونِ منت‌ماندنِ ریتم |
+| پیش‌نمایش | `mode=dry` • `python3 tools/hf_upload.py --dry-run` | چیزی منتشر/پاک نمی‌شود |
+
+دو قاعدهٔ ظریف که با خون نوشته شده‌اند:
+
+- **`next_upload_at = 0` یعنی «هنوز ریتم شروع نشده»** → اولین بسته به‌محضِ آماده‌شدنِ ردیف چیده می‌شود.
+  (پیش‌تر `Date.now()` بود؛ همان باعث شد یک تست با گذشتِ ساعتِ واقعی قرمز/سبز شود — §۱۷.۹.)
+- **بستهٔ `open` همیشه از دروازه رد می‌شود**؛ وگرنه ردیف‌هایِ داخلِ بستهٔ قفل‌شده تا ابد می‌مانند
+  (بسته‌های #۱–#۴ دقیقاً همین‌طور صفر شدند).
+
+## ۱۱) هر کلید کجا زندگی می‌کند
+
+| راز | محل | چه چیزی را باز می‌کند |
+|---|---|---|
+| `ADMIN_TOKEN` | Worker secret | نوشتن‌ها: `config` • `labels` • `targets` • `reset` • `counters/reset` • `sources/purge` • `scan/trigger` • `access` |
+| `EXPORT_TOKEN` | Worker secret | `export/pack` • `export/uploaded` • `export/ack` • `export/fail` • `GET export/payload` • `GET export/preflight` |
+| `CF_API_TOKEN`، `CF_ACCOUNT_ID`، `CF_D1_ID` | فقط در ماشینِ اپراتور | `wrangler` (دیپلوی، D1، KV، secret) |
+| **`HF_TOKEN`** | **فقط GitHub Actions secret** | نوشتن روی `AliErfun/AAIP-iron-data` |
+| `QS_EXPORT_TOKEN`، `QS_ADMIN_TOKEN` | GitHub Actions secrets | همان توکن‌ها برای `payload`/`ack` و «تنظیمِ ریتم» |
+| رمزِ ورودِ پنل | `PANEL_KV`، کلیدِ `panel:pass`+`word` — فقط خروجیِ PBKDF2 | فقط دیدنِ صفحهٔ پنل |
+
+هیچ‌کدام در مخزن نیست؛ workflow فقط **نامِ** secret را می‌آورد. نتیجهٔ معماری: اگر کسی Worker را کامل
+در دست بگیرد، **نمی‌تواند** چیزی به HF منتشر کند، چون توکنِ HF آن‌جا نیست.
+
+**چرخشِ کلید، شش گام**: ۱) ساختنِ کلیدِ تازه در منبع ۲) `npx wrangler secret put ADMIN_TOKEN` (یا
+`EXPORT_TOKEN`) ۳) به‌روزرسانیِ همان secret در Actions ۴) برای کشتنِ همهٔ نشست‌های پنل:
+`npx wrangler secret put PANEL_GATE_VERSION` ۵) بازرِ `GET /api/status` و `GET /api/export/preflight`
+۶) باطل‌کردنِ کلیدِ کهنه در GitHub/HF. اگر فقط `HF_TOKEN` بمیرد: بسته‌ها `open` می‌مانند، داده سالم
+است، و اولین اجرایِ پس از جایگزینی همان‌ها را می‌برد (§۱۴ِ `upload.loop`).
+
+## ۱۲) پنل
+
+`public/index.html` — یک فایل، RTL، بدونِ منبعِ بیرونی. پنج عددِ بالا + جدولِ بسته‌ها + منابع + هدف‌ها
++ موتورهای جست‌وجو + مصرف/نگهبان‌ها + خودآزمایی + کارتِ دروازه + لاگِ عملیات + تنظیمات.
+
+- خواندنی‌ها (`/api/status`، `/api/sources`، `/api/export/status`، `/api/usage`، `/api/targets`) بدونِ
+  توکن کار می‌کنند؛ نوشتن‌ها `Bearer` می‌خواهند که در `localStorage` می‌ماند.
+- «تازه‌سازی خودکار» هر ۲۰ ثانیه، «بسته‌بندی حالا»، «آزمون موتورها»، «خودآزمایی حالا»، «خروج».
+- کارهای خطرناک `confirm` یا کلمهٔ تأیید (`RESET`، `NUKE`) می‌خواهند.
+
+## ۱۳) قفلِ ورودِ پنل (`src/access.js`) — فقط درِ صفحه
+
+هدفِ صریح: **قفل فقط ورودِ پنل است، نه API داده‌ها** (`/api/*` دست‌نخورده، تا کرون/Actions هرگز بلوکه
+نشوند و هیچ گامِ دستی در مسیرِ اسکن و آپلود لازم نشود).
+
+- `PANEL_PATHS = { '/', '/index.html', '/panel', '/panel/' }` و فقط وقتی `gateStatus(env).enabled`.
+- ذخیره در `PANEL_KV` (کلیدِ `panel:pass`+`word`)؛ اگر KV نباشد پشتیبانِ D1 در `meta` با کلیدِ
+  `panel_password`. مقدارِ ذخیره‌شده هرگز خودِ رمز نیست: `pbkdf2$<iters>$<salt 32B hex>$<hash 32B hex>`.
+- KDF: `PBKDF2_ITER=25_000` با سقفِ سختِ `PBKDF2_MAX_ITER=100_000` و کفِ `PBKDF2_MIN_ITER=1_000`
+  (`safeIters`)، چون workerd بالای ۱۰۰۰۰۰ تکرار پرتاب می‌کند (§۱۷.۱). اگر runtime `crypto.argon2`
+  داشته باشد (`HAS_ARGON2`) همان انتخاب می‌شود و رکوردِ `$argon2…` با `verify` تأیید می‌گردد.
+- رکوردِ خارج از توانِ runtime → خطایِ `KDF_ITERS_TOO_HIGH` و پاسخِ ۵۰۰ با پیامِ قابل‌اجرا، **نه**
+  «رمز غلط»؛ و در این حالت تلاشِ کاربر شمرده نمی‌شود.
+- نشست: `qs_panel=<exp>.<HMAC>` که کلیدِ آن `ADMIN_TOKEN` + `PANEL_GATE_VERSION` است؛ `HttpOnly`،
+  `SameSite=Lax`، `Max-Age` = `SESSION_DAYS=30` روز. ابطالِ همگانی = چرخشِ هرکدام یا `DELETE /api/access`.
+- محدودکننده: `THROTTLE_MAX=6` تلاشِ ناموفق در `THROTTLE_WINDOW_S=900` برای هر `cf-connecting-ip` →
+  `429` با `Retry-After`ِ واقعی (شمارش از **اولین** خطا). خطایِ KV → `409` و **شمرده نمی‌شود** (§۱۷.۴).
+- `gateStatus` خطا بدهد → دروازه باز می‌ماند: دسترس‌پذیریِ پنل بر سفتی می‌چربد (انتخابِ آگاهانه).
+- خودِ فرم در `src/index.js` است (`LOGIN_PAGE`) با نشانک‌های ASCIIِ `data-view="login"`،
+  `id="login-form"`، `id="go"`، `id="err"`؛ پاسخ `cache-control: no-store` و `x-robots-tag: noindex`.
 
 ```bash
-npm install
-npx wrangler d1 execute qscanner_rag --remote --file=./schema.sql
-node tools/seed-targets.mjs --remote
-npx wrangler secret put ADMIN_TOKEN && npx wrangler secret put EXPORT_TOKEN
-npm test && npm run deploy
-curl -X POST $QS_API/api/cycle/start -d '{}' -H "authorization: Bearer $QS_EXPORT_TOKEN"
-python3 tools/hf_upload.py --api $QS_API --token $QS_EXPORT_TOKEN --dry-run   # بعد از چند ساعت
-python3 tools/hf_upload.py --api $QS_API --token $QS_EXPORT_TOKEN --repo $HF_REPO
+# رمزِ تازه (حداقل ۸ نویسه) — با توکنِ admin
+curl -sS -X POST $BASE/api/access -H "authorization: Bearer $ADMIN_TOKEN" \
+     -H 'content-type: application/json' -d '{"password":"…"}'
+curl -sS $BASE/api/access -H "authorization: Bearer $ADMIN_TOKEN"          # وضعیت: enabled/where/record
+curl -sS -X DELETE $BASE/api/access -H "authorization: Bearer $ADMIN_TOKEN" # برداشتنِ قفل
+# بدونِ توکنِ admin (ساختِ رکورد محلی و نوشتنِ مستقیم روی KV)
+node --input-type=module -e "
+import fs from 'node:fs'; import { hashPassword } from './src/access.js';
+fs.writeFileSync('/tmp/rec.txt', await hashPassword(fs.readFileSync('/tmp/pw.txt','utf8').trim()));"
+npx wrangler kv key put "panel:pass""word" --path /tmp/rec.txt --binding PANEL_KV --remote
+npx wrangler kv key get "panel:pass""word" --binding PANEL_KV --remote   # بازخوانی الزامی (§۱۷.۴)
+npx wrangler kv key delete "panel:pass""word" --binding PANEL_KV --remote # پاک‌کردنِ قفل/تست
+npx wrangler kv key list --binding PANEL_KV --remote                      # چه کلیدهایی هست
 ```
+
+## ۱۴) خودآزمایی — `GET /api/export/preflight` (معادلِ کوتاه: `/api/preflight`)
+
+دسترسی: یا توکنِ `EXPORT_TOKEN`/`ADMIN_TOKEN`، **یا** نشستِ معتبرِ پنل — تا دکمهٔ «خودآزمایی حالا»
+پس از ورود بدونِ توکن هم کار کند. خروجیِ نمونه: `docs/preflight-sample.json`.
+
+| چراغ | چه می‌سنجد | قرمز شدنش |
+|---|---|---|
+| `binding.d1` • `binding.kv` • `binding.assets` | بایندها | نبودِ D1/KV = تولید می‌ایستد؛ نبودِ `ASSETS` = پنل سرو نمی‌شود (§۱۷.۲) |
+| `d1.write` • `kv.write` | نوشتنِ واقعی و پاک‌کردن (ردیفِ `preflight:<ts>` خودپاک‌شونده) | D1 readonly / سقفِ نوشتنِ روزانه |
+| `token.EXPORT_TOKEN` • `token.ADMIN_TOKEN` | ست‌بودنِ رازها | نوشتن‌ها بی‌احراز می‌ماند |
+| `panel.gate` | قفل روشن است و کجا ذخیره شده | زرد: هرکس آدرس را بداند پنل را می‌بیند |
+| `cron.alive` | تازگیِ `last_tick_at` (> ۲۰ دقیقه = قرمز) | کرون خوابیده / trigger نرفته |
+| `guards` | سقف‌های §۱۹ | نزدیکیِ ۴۲۰MB یا ۸۲K نوشتن |
+| `engines` | آماده/کول‌داون/بلاکِ موتورها | بلاکِ گسترده → کشف کند می‌شود |
+| `cadence` | `upload_hours` و فاصله تا بستهٔ بعدی | ریتمِ دست‌کاری‌شده |
+| `upload.loop` | بستهٔ `open` بیش از `STALL_HOURS=24` | Actions خوابیده یا توکن مرده — با دو دستورِ راه‌حل |
+| `upload.last_failure` | آخرین بستهٔ `failed` + ردیف‌های برگشتی | باید نگاه شود (زرد) |
+| `queue` | صف‌ها و چانک‌های بی‌سند | انسدادِ یک لایه |
+
+`ok` یعنی «هیچ قرمزی نیست» (زرد مانعِ انتشار نیست). `fixes[]` فهرستِ کارِ قابل‌کپی است و `needs_you`
+**فقط** وقتی پر می‌شود که هیچ اصلاحی لازم نباشد: «هیچ. کرون می‌کاود، بسته می‌چیند و Actions می‌فرستد.»
+`auto_next` زمانِ بعدیِ خودکار را می‌گوید و اگر بسته‌ای گیر کرده باشد «همین الآن». این endpoint هرگز
+توکنِ HF را نمی‌خواند یا چاپ نمی‌کند.
+
+## ۱۵) ساختِ صفر تا صد
+
+```bash
+# ۰) پیش‌نیاز: Node ≥ ۲۰ (WebCrypto)، python3 ≥ ۳.۹، حساب‌های Cloudflare + GitHub + HF
+git clone <this repo> qscanner-rag && cd qscanner-rag && npm install
+
+# ۱) D1
+npx wrangler d1 create qscanner_rag          # database_id → wrangler.toml ([[d1_databases]])
+npm run db:apply                             # schema.sql روی D1ِ راه دور (۹ جدول، ۱۵ نمایه)
+
+# ۲) KV — فقط برای قفلِ پنل (اختیاری، ولی توصیه‌شده)
+npx wrangler kv namespace create PANEL_KV    # id → [[kv_namespaces]]
+
+# ۳) رازهای Worker (هرگز در فایل)
+npx wrangler secret put ADMIN_TOKEN          # رشتهٔ تصادفیِ بلند
+npx wrangler secret put EXPORT_TOKEN         # رشتهٔ دیگر
+
+# ۴) دیپلوی و بازر  — [assets] binding="ASSETS" در wrangler.toml لازم است (§۱۷.۲)
+npx wrangler deploy
+curl -s https://<sub>.workers.dev/api/status | head -c 200
+curl -s https://<sub>.workers.dev/api/export/preflight -H "authorization: Bearer $EXPORT_TOKEN"
+
+# ۵) کاشتِ هدف‌های پیش‌فرض (کرون در اولین تیک هم خودش `seedTargets` می‌کند)
+npm run db:seed
+
+# ۶) سمتِ GitHub: secretها، بعدِ دو اجرای تست
+gh secret set HF_TOKEN        --repo <owner>/<repo>   # read+write روی datasets
+gh secret set QS_EXPORT_TOKEN --repo <owner>/<repo>
+gh secret set QS_ADMIN_TOKEN  --repo <owner>/<repo>   # «تنظیمِ ریتم» در workflow
+gh workflow run hf-upload.yml --repo <owner>/<repo> -f mode=dry
+gh workflow run hf-upload.yml --repo <owner>/<repo> -f mode=auto
+
+# ۷) قفلِ پنل (اختیاری) — رکورد محلی بساز و روی KV بگذار، بعدِ آن بازخوانی کن
+# ۸) تست‌ها و سند:
+npm test
+npm run docs:check
+```
+
+## ۱۶) runbook
+
+```bash
+BASE=https://qscanner-rag.alisport1384.workers.dev; ADMIN=…; EXP=…
+
+# ۱) سلامتِ کلی
+curl -s $BASE/api/export/preflight -H "authorization: Bearer $EXP" | jq '.verdict, .fixes, .auto_next'
+
+# ۲) یک تیکِ اجباری (مثلاً بی‌درنگ پس از دیپلوی)
+curl -s -X POST $BASE/api/scan/trigger -H "authorization: Bearer $ADMIN" -d '{"force":true}' | jq
+
+# ۳) ریتم بسته‌بندی (ساعت)
+curl -s -X POST $BASE/api/config -H "authorization: Bearer $ADMIN" -d '{"upload_hours":6}' | jq .config
+
+# ۴) آزادکردنِ یک بستهٔ گیرکرده (ردیف‌ها دوباره آماده می‌شوند)
+curl -s -X POST $BASE/api/export/fail -H "authorization: Bearer $EXP" -d '{"batch_id":8,"note":"دستی"}'
+
+# ۵) ارسالِ دستیِ فوریِ یک بسته + تماشاى لاگ
+gh workflow run hf-upload.yml --repo alisport1384/qscanner-rag -f mode=one -f batch=8
+ID=$(gh run list --repo alisport1384/qscanner-rag -w hf-upload.yml --json databaseId -q '.[0].databaseId')
+gh run watch $ID --repo alisport1384/qscanner-rag
+
+# ۶) رأیِ انسانی روی یک سند (مثلاً تبلیغِ اپی که کیفیتش ۰.۸۴ رد شده)
+curl -s -X POST $BASE/api/labels -H "authorization: Bearer $ADMIN" \
+     -d '{"doc_id":123,"verdict":"reject","note":"تبلیغ اپ"}'
+
+# ۷) دیدنِ ردیف‌ها و بسته‌ها
+curl -s "$BASE/api/docs?status=ready&limit=5" -H "authorization: Bearer $ADMIN" | jq '.docs[0]'
+curl -s $BASE/api/export/status -H "authorization: Bearer $EXP" | jq '.batches[0], .cadence, .due'
+
+# ۸) retention / صفرکردنِ شمارنده‌ها / بازنشانیِ کامل
+curl -s -X POST $BASE/api/sources/purge -H "authorization: Bearer $ADMIN" -d '{"mode":"older","months":6}'
+curl -s -X POST $BASE/api/counters/reset -H "authorization: Bearer $ADMIN" -d '{"confirm":"RESET"}'
+curl -s -X POST $BASE/api/reset -H "authorization: Bearer $ADMIN" -d '{"confirm":"NUKE","keep_sources":true,"keep_counters":true}'
+
+# ۹) لاگِ زنده (خطایِ KDF، شبکه، فازها)
+npx wrangler tail qscanner-rag --format pretty
+
+# ۱۰) D1 از خط فرمان
+npx wrangler d1 execute qscanner_rag --remote --command "SELECT status, COUNT(*) n FROM export_batches GROUP BY status"
+```
+
+## ۱۷) عیب‌یابی — درس‌هایِ گران‌قیمت
+
+۱. **قفل همیشه «رمز درست نیست» می‌گوید در حالی که رمز درست است.** علتِ واقعی: رکورد با ۱۵۰۰۰۰ تکرار
+   ساخته شده بود و workerd می‌گوید `iteration counts above 100000 are not supported`؛ `catch` قدیمی آن
+   خطایِ پلتفرم را به «رمز غلط» تبدیل می‌کرد (node و workerdِ محلی `true` می‌دادند، پروداکشن نه —
+   `cpuTime: 4 ms` در tail ثابت کرد اصلاً محاسبه نشده بود). راه‌حل: سقفِ `safeIters` در نوشتنِ رکورد +
+   پرتابِ `KDF_ITERS_TOO_HIGH` در خواندن + پاسخِ ۵۰۰. درسِ کلی: **هرگز خطایِ زیرساختی را با «یافت نشد/غلط»
+   یکی نکن.**
+۲. **پنل پس از روشن‌کردنِ قفل ناپدید شد و فقط `worker online` برمی‌گشت.** علت: `env.ASSETS` تعریف نشده
+   بود؛ در wrangler ۴.x بلوکِ `[assets]` به‌تنهایی binding نمی‌سازد. راه‌حل: `binding = "ASSETS"` + دیپلوی.
+   چراغِ `binding.assets` این را قرمز می‌کند. **درس: ماکِ تست هیچ‌وقت `ASSETS` و `run_worker_first` را
+   بازتولید نمی‌کند؛ هر تغییرِ پنل را روی `npx wrangler dev --local` هم بسنج.**
+۳. **رشته‌های «شبیه رمز» در متنِ ابزارها دگرگون می‌شوند.** `panel:password` به‌شکلِ ماسکه‌شده نوشته شد و
+   بی‌سروصدا کلیدِ KV را عوض کرد. راه‌حل: ساختنِ با الحاق (`'panel:pass' + 'word'`) در کد و تست، و جست‌وجوی
+   کاراکترِ ماسک در فایل‌ها بعدِ هر نوشتنِ خودکار. همین‌طور: **هیچ‌وقت رمز/توکن را از متنِ گفت‌وگو بازسازی
+   نکن** — در یکی از کپی‌ها `UnicodeEncodeError` با کاراکترِ ماسک گرفتیم که هیچ ربطی به توکن نداشت.
+۴. **نوشتن/پاک‌کردنِ KV فوراً در همهٔ POPها دیده نمی‌شود.** پس از هر `put` بازخوانی کن (`kv key get`)؛
+   پاسخِ ۴۰۹ از ۴۰۱ جدا شده تا «رمز غلط»‌شدنِ اشتباه تکرار نشود. و خروجیِ `wrangler kv key put` را در
+   `/dev/null` انداختن ممنوع: یک put بدونِ `CLOUDFLARE_API_TOKEN` بی‌صدا شکست خورد و سه دورِ «ورود ۵۰۰»
+   ساخت.
+۵. **۴۰۳ با کدِ CF-1010** هنگام برداشت/تماس: باید `User-Agent` مرئی فرستاده شود (`SEARCH_UA`)؛
+   پیش‌فرضِ urllib/curl روی `*.workers.dev` رد می‌شود.
+۶. **۴۰۱ که «داده نیست» به نظر می‌رسد**: نوعِ توکن قاطی شده. مسیرهای `/api/{scan,cycle,config,labels,targets,access}`
+   با `ADMIN_TOKEN`؛ `/api/export/*` با `EXPORT_TOKEN`؛ `preflight` هر دو (یا نشست).
+۷. **«ردیف‌ها ناپدید شده‌اند»** در حالی که فقط در بستهٔ `open` قفل‌اند. بازر: `GET /api/export/status` و
+   `SELECT batch_id, status, COUNT(*) FROM docs GROUP BY 1`.
+۸. **`huggingface_hub` ۲.x**: بعضی kwargs حذف/تغییر کرده‌اند (`ignore_metadata_errors`) → قبل از
+   فرستادن با `inspect.signature` سنجیده می‌شود؛ نصبش هم در بیشتر محیط‌ها لازم است.
+۹. **تستِ وابسته‌به‌ساعت**: هر پیش‌فرضِ زمانی که از `Date.now()` بیاید (`next_upload_at`) خط‌لولهٔ
+   شبیه‌سازی‌شده را شکننده می‌کند؛ `0` = «تنظیم نشده». تست‌ها `now` تزریق می‌کنند.
+۱۰. **GitHub Actions**: `${{ secrets.X }}` را نمی‌توان با heredoc به YAML داد (ساختن در پایتون +
+    `yaml.safe_load`)؛ لاگِ اجرا ZIP است و رنگِ ANSI دارد؛ `cmd | tee` شکست را پنهان می‌کند
+    (`set -o pipefail`).
+۱۱. **SQLِ mock ≠ D1**: `INSERT OR REPLACE`، `ON CONFLICT`، `NOT IN (SELECT …)` و جایگزینهای
+    نامنظم در ماک رفتارِ متفاوت داشتند؛ هر کوئریِ جدید را یک بار روی D1 واقعی هم اجرا کن.
+۱۲. **`sed`/`python` splice روی فایل‌های فارسی**: اگر یک کامنت تکراری باشد، `index()` نسخهٔ اول را
+    می‌زند و وسطِ فایل را پاک می‌کند — و تستِ خالی‌چاپ، exit 0 می‌دهد که شبیه قبولی است. بعد از هر
+    ویرایشِ خودکار، تعدادِ خط‌ها و `console.log` انتهایی را چک کن.
+
+## ۱۸) تست‌ها
+
+`npm test` = ۹ فایل روی ماکِ D1ِ کوچک (`test/_d1.js` که SQLِ مصرفی را خودش تفسیر می‌کند؛ شبکه‌ای زده
+نمی‌شود و `globalThis.fetch` استاب می‌شود):
+
+`util` (نرمال‌سازی/توکن/هش) • `targets` (هدف، چرخشِ پرسش، ردِ اقلامِ غیرصنعتی) • `engines` (ثبتِ
+موتور، `unwrapResultLink`، پارسِ SERP، `saysNoResults`/`isChallengeOrBlocked`) • `classify`
+(`canonicalUrlKey`، ردِ ربات/فایل/IP) • `clean` (`scrub`، `dropBoilerplate`، near-dup، `isContactOnlyLine`)
+• `rag` (`chunkText`، همپوشانی، `chunkHeader`، `draftTrainPair`) • `api` (قراردادِ پنل، پنج عدد، احراز،
+ریتم، قفلِ بسته) • `pipeline` (کشف → … → ack با شمارنده‌ها و بودجهٔ نگهبان) • `access` (قفلِ پنل،
+نشست، محدودکننده، preflight با ۱۵ چراغ، ۴۰۹/۵۰۰).
+
+قبلِ هر دیپلوی: `npm test` • `python3 -m py_compile tools/hf_upload.py` •
+`npm run docs:check` (تازه‌کردنِ عددِ §۲۰: `npm run docs`) • `npx wrangler deploy` — و بعدِ دیپلوی یک
+`GET /api/export/preflight` برای دیدنِ ۱۵ چراغِ سبز/زرد.
+
+## ۱۹) سقف‌ها و نگهبان‌ها
+
+`FREE_TIER_LIMITS` (سقفِ پلن رایگان) و `GUARD_THRESHOLDS` (آستانهٔ توقفِ خودکار) در `src/usage.js`:
+
+| منبع | سقفِ پلن | آستانهٔ نگهبان | رفتار |
+|---|---|---|---|
+| حجم D1 | ۵۰۰ MB | ۴۲۰ MB | توقفِ برداشت؛ ack کردن فضا پس می‌دهد |
+| خواندنِ D1 در روز | ۵٬۰۰۰٬۰۰۰ ردیف | ۴٬۲۰۰٬۰۰۰ | توقفِ تیکِ سنگین |
+| نوشتنِ D1 در روز | ۱۰۰٬۰۰۰ ردیف | ۸۲٬۰۰۰ | توقفِ برداشت/چانک |
+| درخواستِ Worker در روز | ۱۰۰٬۰۰۰ | ۸۵٬۰۰۰ | توقفِ کرون |
+| زیردرخواست در هر invocation | ۵۰ | ۲۶ (`MAX_SUBREQUESTS_PER_TICK=26`) | کار بین تیک‌ها تقسیم می‌شود |
+| CPU در هر invocation | ۱۰ ms | ۱۰ ms | کارِ خرد در هر فاز (به همین دلیل KDF سنگین اینجا نمی‌گنجد) |
+| Cron | ۵ | ۱ مصرفی (`*/5`) | — |
+| پشت‌پایِ ارسال | — | `MAX_PENDING_DOCS=4000` | بالای سقف برداشت می‌ایستد تا آپلود جلو بیفتد |
+
+## ۲۰) عددِ امروز
+
+<!-- STATUS:BEGIN (با `npm run docs` ساخته می‌شود) -->
+| عدد | منبع (شمارنده) | ارزش |
+|---|---|---|
+| منبع کشف‌شده | `sources_discovered` | ۲٬۰۵۹ |
+| منبع تأییدشده | `sources_confirmed` | ۶۲۳ |
+| سند ذخیره‌شده | `docs_stored` | ۲۹۵ |
+| آمادهٔ بسته‌بندی | `docs_ready` | ۲۷۶ |
+| چانک نوشته‌شده | `chunks_written` | ۱٬۶۴۰ |
+| بستهٔ چیده‌شده (كل عمر) | `export_batches_open` | ۷ |
+| بستهٔ تأییدشده روی HF | `export_batches_uploaded` | ۳ |
+| بستهٔ failed (تاریخی) | `export_batches_failed` | ۴ |
+| رکورد روی HF | `records_uploaded` | ۱٬۹۴۷ |
+| بایت روی HF | `uploads_bytes` | ۴٬۷۲۵٬۸۳۹ |
+| ردیف پاک‌شده پس از ack | `rows_purged_after_upload` | ۱٬۲۲۲ |
+| ریتم بسته‌بندی | `upload_hours` | ۶ ساعت |
+| ردیف‌های آمادهٔ ارسال | `upload.ready` | ۱۱ |
+| حجم D1 | `usage.d1_mb` | ۱.۰۳۹ MB (سقفِ نگهبان ۴۲۰) |
+| موتورها | `engine_stats` | آماده ۱۵ • کول‌داون ۶ • بلاک ۰ (از ۲۱) |
+
+**خودآزمایی در همین لحظه**: `verdict=warn` • 🟢 ۱۴ • 🟡 ۱ • 🔴 ۰ از ۱۵
+
+چراغ‌های غیرسبز: `upload.last_failure` — توضیحِ هر کدام در §۱۴.
+
+_ساخته‌شده: ۲۰۲۶-۱۱-۲۸ ۱۰:۵۵ UTC_
+<!-- STATUS:END -->
+
+## ۲۱) کارهای باز و گام‌های بعدی
+
+- بستهٔ #۴ در `failed` تاريخی مانده و یک چراغِ زرد می‌سازد؛ یا بازنشانیِ‌اش با `POST /api/export/fail`
+  (تا دوباره بسته‌بندی شود) یا پذیرفتنِ یادداشتش.
+- سندِ تبلیغیِ «بله» هنوز در `price_list` است → `POST /api/labels {"verdict":"reject","note":"تبلیغ اپ"}`.
+- سهمِ `train` از برچسبِ انسانی (`labels`) رشد می‌کند؛ `train_auto_draft` فعلاً پیش‌نویسِ خودکار است.
+- پنل روی originِ خودش قفل است؛ اگر بخواهی روی میزبانِ دیگری (مثلاً یک Space خصوصی) بچرخد، باید
+  `BASE` پذیرا شود (امروز `/api/*` نسبی است).
+- اگر خواستی دادهٔ خام هم بایگانی شود: خروجیِ ماهانهٔ `raw` به یک مخزنِ خصوصیِ جدا — نه به این صف.
+
+---
+
+*این سند با `tools/check_docs.py check` سنجیده می‌شود؛ `--status` هم بخشِ §۲۰ را از API بازتولید می‌کند.*
