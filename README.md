@@ -52,7 +52,9 @@ npm run db:seed                              # کاشتِ هدف‌های پیش
 ```
 
 سپس در GitHub: `HF_TOKEN` + `QS_EXPORT_TOKEN` (+ `QS_ADMIN_TOKEN`) را به‌عنوان Actions secret
-بگذارید؛ workflow در `.github/workflows/hf-upload.yml` است و هر ۱۰ دقیقه اجرا می‌شود.
+بگذارید؛ workflow در `.github/workflows/hf-upload.yml` است و هر ۱۰ دقیقه اجرا می‌شود. اگر
+پرچمِ امنیتیِ گیت‌هاب، Actionsِ حساب را موقتاً بخواباند (§۲۴ BUILD)، پلِ کم‌دخالت همان
+`python3 tools/hf_upload.py` روی ماشینِ خودتان است — هیچ کدی باید عوض نشود و داده‌ای پاک نمی‌شود.
 
 ## دستورهای روزمره
 
@@ -66,6 +68,7 @@ npm run db:seed                              # کاشتِ هدف‌های پیش
 | بسته‌بندیِ فوری | `curl -s -X POST $BASE/api/export/pack -H "authorization: Bearer $EXPORT_TOKEN" -d '{}'` |
 | پیش‌نمایشِ آپلود (بدونِ ارسال) | `python3 tools/hf_upload.py --dry-run` |
 | اجرای فوریِ آپلودر از CLI | `gh workflow run hf-upload.yml -f mode=one -f batch=<id>` |
+| Actions حساب قفل است؟ | `python3 tools/hf_upload.py` محلی (همین بارِ #۸ این‌طور رفت) |
 | بازنشانیِ یک بستهٔ گیرکرده | `curl -s -X POST $BASE/api/export/fail -d '{"batch_id":<id>}'` |
 | ممیزیِ دیتاستِ دانلودشده (پیشِ آموزش) | `python3 tools/validate_dataset.py hf-staging` (خودسنجی: `--self-test`) |
 | ساختِ تقسیمِ train/eval میزبان‌محور | `python3 tools/make_train_split.py hf-staging --out train-data` |
@@ -88,7 +91,8 @@ python3 tools/check_docs.py check     # مسیرها/نمادها/varها/عدد
 ۱. کرونِ Worker هر ۵ دقیقه بیدار می‌شود و در هر تیک فقط **یک** کار انجام می‌دهد (زیرِ سقف‌های پلن رایگان).
 ۲. هر `upload_hours` ساعت، ردیف‌های آماده را در یک بسته می‌چیند (`export_batches`).
 ۳. Actions هر ۱۰ دقیقه بستهٔ `open` را برمی‌دارد، به HF می‌فرستد، و بعد از **تأییدِ خواندن از راه دور**،
-   `ack` می‌زند تا ردیف‌ها از D1 پاک شوند.
+   `ack` می‌زند تا ردیف‌ها از D1 پاک شوند (اگر Actionsِ حساب خواب باشد، همین بند را `tools/hf_upload.py`
+   محلی انجام می‌دهد؛ `preflight` با `upload.loop` می‌گوید کدام بسته بی‌صاحب مانده).
 ۴. اگر جایی خطا بدهد (توکن، شبکه، سقف): بسته `open`/`failed` می‌ماند و **هیچ داده‌ای پاک نمی‌شود**؛
    بعد از رفع، اجرای بعدی همان بسته را می‌برد. هزینه فقط تأخیر است.
 ۵. تنها چیزی که باید زنده بماند `HF_TOKEN` در Actions secrets است. `preflight` اگر همین هم بیداد کند،
