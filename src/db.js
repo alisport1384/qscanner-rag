@@ -281,10 +281,20 @@ export async function ensureSeedTargets(env, { now = Date.now(), force = false, 
   }
   // ردیفی که `keywords`ش خالی/رشتهٔ کهنهٔ بی‌فایده است عملاً کور است؛ همان‌ها را درست می‌کنیم.
   const crippled = new Set(rows.filter((r) => parseTargetList(r.keywords).length === 0).map((r) => String(r.key)));
-  if (!force && !crippled.size) return { seeded: 0, repaired: 0 };
-  const wanted = force ? list : list.filter((t) => crippled.has(String(t.key)));
-  for (const t of wanted) await upsertTarget(env, { ...t, key: t.key }, now);
-  return { seeded: force ? list.length : 0, repaired: wanted.length, repaired_keys: wanted.map((t) => t.key) };
+  // و کلیدِ تازه‌ای که در نسخهٔ کد اضافه شده ولی هنوز در جدول نیست باید **درج** شود؛
+  // مثالِ نقضِ production ۲۸/۱۱: سه هدفِ تازه (wire_mesh/tools_steel/cutting_services) با وجودِ
+  // چرخه‌هایِ مکرر هرگز ساخته نشدند چون جدولِ پر، «متولد» نمی‌شد.
+  const present = new Set(rows.map((r) => String(r.key)));
+  const missing = list.filter((t) => !present.has(String(t.key)));
+  const wantedKeys = force ? null : new Set([...missing.map((t) => String(t.key)), ...crippled]);
+  if (!force && !crippled.size && !missing.length) return { seeded: 0, repaired: 0 };
+  const wanted = list.filter((t) => force || wantedKeys.has(String(t.key)));
+  let seeded = 0;
+  for (const t of wanted) {
+    if (!present.has(String(t.key))) seeded++;
+    await upsertTarget(env, { ...t, key: t.key }, now);
+  }
+  return { seeded, repaired: wanted.length - seeded, repaired_keys: wanted.filter((t) => present.has(String(t.key))).map((t) => t.key), added_keys: wanted.filter((t) => !present.has(String(t.key))).map((t) => t.key) };
 }
 
 /* ─────────────────────────── ردیف‌های داده ─────────────────────────── */

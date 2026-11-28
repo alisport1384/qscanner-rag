@@ -109,6 +109,16 @@ assert.equal(matchTarget('میلگرد', seeds.filter((x) => x.key !== seeds[0].
   const again = await ensureSeedTargets(env, { now: 4000, seedTargets, normalizeTarget });
   assert.deepEqual({ s: again.seeded, r: again.repaired }, { s: 0, r: 0 }, 'اجرای دوم بی‌کار است (idempotent)');
 
+  // ۳.۵) کلیدِ تازه‌درون‌کد باید درج شود — نقصِ productionِ ۲۸/۱۱ (سه هدفِ تازه هرگز متولد نشدند)
+  await db.prepare(`DELETE FROM targets WHERE key='wire-mesh'`).run();
+  const reborn = await ensureSeedTargets(env, { now: 4100, seedTargets, normalizeTarget });
+  assert.equal(reborn.seeded, 1, `کلیدِ نبودنی در جدولِ پر هم کاشته می‌شود: ${JSON.stringify(reborn)}`);
+  assert.deepEqual(reborn.added_keys, ['wire-mesh']);
+  const withWM = await listTargets(env);
+  assert.ok(withWM.find((t) => t.key === 'wire-mesh').keywords.length >= 3, 'و با keywordsِ کامل، نه ردیفِ کور');
+  const calm = await ensureSeedTargets(env, { now: 4200, seedTargets, normalizeTarget });
+  assert.deepEqual({ s: calm.seeded, r: calm.repaired }, { s: 0, r: 0 }, 'درجِ تکراری انجام نمی‌شود');
+
   // ۴) سریال‌ساز باید ورودیِ رشته‌ای را هم ببلعد (پنل رشته می‌فرستد)
   assert.deepEqual(JSON.parse(serializeTargetList('a، b ,c')), ['a', 'b', 'c'], 'رشتهٔ فارسی/انگلیسی');
   assert.deepEqual(JSON.parse(serializeTargetList([0, 1, 2])), [0, 1, 2], 'parts باید عدد بماند (وگرنه includes(0) دروغ می‌گوید)');
