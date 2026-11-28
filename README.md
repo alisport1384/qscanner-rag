@@ -58,7 +58,7 @@ npm run db:seed                              # کاشتِ هدف‌های پیش
 
 | کار | دستور |
 |---|---|
-| تست‌های واحد (۱۰ فایل) | `npm test` |
+| تست‌های واحد (۱۱ فایل) | `npm test` |
 | دیپلوی | `npm run deploy` |
 | خودآزماییِ کاملِ سرویس (چراغ‌ها پویا: پلتفرم، صف‌ها، ریتم، آپلود) | `curl -s $BASE/api/export/preflight -H "authorization: Bearer $EXPORT_TOKEN"` |
 | تازه‌کردنِ عددِ سند | `npm run docs` (و سنجشِ اسناد با کد: `npm run docs:check`) |
@@ -105,7 +105,7 @@ tools/    hf_upload.py (آپلودرِ HF)  rotate_hf_token.sh (چرخشِ HF_TO
           seed-targets.mjs  dev-fixture.sql
           validate_dataset.py (ممیزیِ دیتاست، مثالِ نقض‌محور)  make_train_split.py (تقسیمِ میزبان‌محور)
 train/    llama-factory/*.yaml — پیکربندیِ آمادهٔ آموزشِ Qwen2.5-7B (LoRA SFT و ادغام)
-test/     ۱۰ فایل تستِ واحد با ماکِ D1 (بدونِ شبکه، بدونِ wrangler): از بودجهٔ پلن تا قفلِ پنل
+test/     ۱۱ فایل تستِ واحد با ماکِ D1 (بدونِ شبکه، بدونِ wrangler): از بودجهٔ پلن تا قفلِ پنل
 .github/  workflows/hf-upload.yml — ارسالِ خودکار، هر ۱۰ دقیقه، حالت‌های auto/one/dry
 schema.sql wipe.sql BUILD.md docs/
 ```

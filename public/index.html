@@ -362,8 +362,6 @@
     $('cRag').checked = cfg.rag_enabled !== false;
     $('cExp').checked = cfg.export_enabled !== false;
 
-    $('sCount').textContent = `${nf(src.counts?.total)} منبع در این نما • خوانا ${nf(src.counts?.readable)} • سایت ${nf(src.counts?.sites)} • اجتماعی ${nf(src.counts?.social)} • داخلی ${nf(src.counts?.domestic)}`;
-
     const rows = (ex.batches || []).map((b) => `<tr>
       <td class="num">${esc(b.id)}</td>
       <td><span class="pill ${b.status === 'acked' ? 'ok' : b.status === 'failed' ? 'bad' : 'warn'}">${esc(b.status)}</span></td>
@@ -377,6 +375,7 @@
     $('tBatches').tBodies[0].innerHTML = rows || '<tr><td colspan="11" class="hint">هنوز بسته‌ای ساخته نشده.</td></tr>';
 
     const src = await api(`/api/sources?state=${srcFilter()}`);
+    $('sCount').textContent = `${nf(src.counts?.total)} منبع در این نما • خوانا ${nf(src.counts?.readable)} • سایت ${nf(src.counts?.sites)} • اجتماعی ${nf(src.counts?.social)} • داخلی ${nf(src.counts?.domestic)}`;
     const list = (src.sources || []).slice(0, 40);
     $('tSources').tBodies[0].innerHTML = list.map((s) => `<tr>
       <td>${esc(s.key)}</td><td>${esc(s.kind || '')}</td><td>${esc((s.targets || []).join('، '))}</td>
