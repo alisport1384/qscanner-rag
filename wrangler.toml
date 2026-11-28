@@ -4,7 +4,17 @@ compatibility_date = "2026-05-01"
 
 [assets]
 directory = "./public"
-run_worker_first = ["/api/*"]
+# بدون این خط، در wrangler ۴.x هیچ env.ASSETS به Worker نمی‌رسد و چون «/» از
+# Worker می‌گذرد، پنل دیگر سرو نمی‌شود (فقط متنِ fallback برمی‌گردد).
+binding = "ASSETS"
+# «/» و «/index.html» هم از Worker می‌گذرند تا قفلِ *ورود* پنل (کوکی نشست) اعمال شود.
+# بقیهٔ فایل‌های ایستا (اگر روزی اضافه شوند) مستقیم از CDN سرو می‌شوند.
+run_worker_first = ["/api/*", "/", "/index.html"]
+
+# namespace برای رمز ورود پنل (خروجی PBKDF2، نه خودِ رمز) — ساختاراً جدا از دادهٔ اسکنر
+[[kv_namespaces]]
+binding = "PANEL_KV"
+id = "3cfab29cedcb4b6e8c53b1332f0576e7"
 
 [[d1_databases]]
 binding = "DB"

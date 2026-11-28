@@ -31,6 +31,19 @@
   .grid5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
   .grid-n { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .badge { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; border:1px solid var(--line); background:#11151b; color:var(--mut); }
+  .badge.on { border-color:#2ea043; color:#3fb950; }
+  .badge.off { border-color:#9e6a03; color:#d29922; }
+  .btnlink { display:inline-block; padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:#11151b; color:var(--fg); text-decoration:none; font-size:12.5px; }
+  .btnlink:hover { border-color:#388bfd; }
+  .prelist { margin-top:10px; display:flex; flex-direction:column; gap:6px; }
+  .prow { display:grid; grid-template-columns:22px 150px 1fr; gap:8px; align-items:start; padding:6px 8px; border-radius:8px; background:#0d1117; border:1px solid var(--line); font-size:12.5px; }
+  .prow.fail { border-color:#f85149; }
+  .prow.warn { border-color:#9e6a03; }
+  .pdot { font-size:12px; line-height:1.4; }
+  .pid { font-family:ui-monospace,Menlo,monospace; color:var(--mut); font-size:11.5px; }
+  .pdetail { color:var(--fg); }
+  .fix { grid-column:2 / -1; color:var(--mut); font-size:11.5px; margin-top:2px; }
   .stat { text-align: center; padding: 16px 10px; }
   .stat .n { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.25; }
   .stat .l { font-size: 12px; color: var(--mut); }
@@ -158,6 +171,24 @@
   </section>
 
   <section>
+    <h2>دروازه و خودآزمایی</h2>
+    <div class="card">
+      <div class="row" style="align-items:center">
+        <span class="badge" id="gateBadge">قفل: —</span>
+        <button id="bPre">خودآزمایی حالا</button>
+        <a class="btnlink" id="bOut" href="/?logout=1">خروج از پنل</a>
+        <span class="hint" id="preSum">—</span>
+      </div>
+      <div id="preList" class="prelist"></div>
+      <p class="hint" style="margin:8px 0 0">
+        خودآزمایی ۱۴ چراغ را می‌سنجد: بایندها، نوشتن روی D1 و KV، توکن‌ها، ریتم کرون، وضعیت Actions،
+        مصرف پلن و صف‌ها. هیچ داده‌ای پاک یا بیرون‌فرستاده نمی‌شود (ردیفِآزمایی خودکار پاک می‌شود).
+        قفلِ پنل فقط دیدنِ همین صفحه را می‌گیرد؛ کرون، Actions و <code>/api/*</code> مثل قبل کار می‌کنند.
+      </p>
+    </div>
+  </section>
+
+  <section>
     <h2>بسته‌های ارسال</h2>
     <p class="hint" style="margin:0 0 8px">
       ارسال به Hugging Face خودکار است (GitHub Actions هر ۱۰ دقیقه). «بازهٔ آپلود» بالا ریتم را تعیین می‌کند؛
@@ -274,7 +305,7 @@
   let state = null;
 
   async function refresh() {
-    const [st, ex] = await Promise.all([api('/api/status'), api('/api/export/status')]);
+    const [st, ex] = await Promise.all([api('/api/status'), api('/api/export/status'), loadGate()]);
     if (!st.ok) return;
     state = st;
     $('tok').value = token();
@@ -398,6 +429,50 @@
       if (btn) btn.disabled = false;
     }
   }
+
+  /* ── دروازه و خودآزمایی ── */
+  const DOT = { ok: '🟢', warn: '🟡', fail: '🔴' };
+  function renderPreflight(d) {
+    const box = $('preList');
+    if (!d) { box.innerHTML = ''; return; }
+    const rows = (d.checks || []).map((c) => {
+      const fix = c.fix ? `<div class="fix">→ ${esc(String(c.fix))}</div>` : '';
+      return `<div class="prow ${esc(c.status)}"><span class="pdot">${DOT[c.status] || '⚪'}</span>` +
+        `<span class="pid">${esc(c.id)}</span><span class="pdetail">${esc(c.detail || '')}</span>${fix}</div>`;
+    }).join('');
+    box.innerHTML = rows || '<div class="pdetail">چیزی برگشت نه</div>';
+    const n = d.counts || {};
+    $('preSum').textContent = `${d.verdict || '?'} • ${n.ok || 0} سبز • ${n.warn || 0} زرد • ${n.fail || 0} قرمز` +
+      (d.at ? ` • ${new Date(d.at).toLocaleTimeString('fa-IR')}` : '');
+    if (d.needs_you) note(`خودآزمایی: از شما ${d.needs_you}`);
+    else if (d.fixes && d.fixes.length) note(`خودآزمایی: ${d.fixes.length} اصلاح پیشنهاد می‌شود — اولینش: ${d.fixes[0].slice(0, 90)}`);
+    else note('خودآزمایی: همه‌چیز سبز، کاری ندارید');
+  }
+  async function loadGate() {
+    try {
+      const g = await api('/api/access');
+      const b = $('gateBadge');
+      if (g && g.enabled) {
+        b.textContent = g.where === 'kv' ? 'قفل: روشن (KV)' : 'قفل: روشن (D1)';
+        b.className = 'badge on';
+      } else {
+        b.textContent = 'قفل: خاموش';
+        b.className = 'badge off';
+      }
+    } catch { /* بی‌توکن → بی‌سر‌و‌صدا */ }
+  }
+  $('bPre').onclick = async () => {
+    const btn = $('bPre');
+    btn.disabled = true;
+    note('→ خودآزمایی …');
+    try {
+      const d = await api('/api/export/preflight');
+      if (d && (d.verdict || d.error)) renderPreflight(d);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $('bOut').onclick = () => note('خروج → /?logout=1');
 
   $('bRefresh').onclick = () => refresh();
   $('bSrcReload').onclick = () => refresh();

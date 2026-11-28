@@ -30,6 +30,24 @@ import {
   uploadCadence,
 } from './export.js';
 import { evaluateGuards, getUsage, refreshUsage } from './usage.js';
+import { preflight } from './preflight.js';
+import {
+  SESSION_DAYS,
+  clearCookie,
+  clearFailedLogins,
+  clearPanelPassword,
+  getPasswordRecord,
+  recordHint,
+  COOKIE,
+  gateStatus,
+  issueSession,
+  isAuthorizedRequest,
+  loginThrottle,
+  noteFailedLogin,
+  setPanelPassword,
+  sessionCookie,
+  verifyPasswordRecord,
+} from './access.js';
 import { CATEGORIES, CATEGORY_LABELS } from './clean.js';
 import { SCHEMA_VERSION } from './rag.js';
 
@@ -39,10 +57,10 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, X-Scanner-Token, Authorization',
 };
 
-function json(data, status = 200) {
+function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS, ...extra },
   });
 }
 
@@ -225,6 +243,89 @@ export async function handleApi(request, env, ctx) {
     const body = await readBody(request);
     const config = await setConfig(env, body, now);
     return json({ ok: true, config, state: await getState(env) });
+  }
+
+  /* ─────────────── ورود پنل (کوکی) و رمز روی KV ─────────────── */
+
+  if (path === '/api/login' && method === 'POST') {
+    const body = await readBody(request);
+    const gate = await gateStatus(env);
+    if (!gate.enabled) return json({ ok: false, error: 'قفلِ پنل خاموش است؛ چیزی برای ورود نیست' }, 400);
+    const th = await loginThrottle(env, request);
+    if (th.blocked) {
+      return json(
+        { ok: false, blocked: true, error: 'چند بار اشتباه زدید؛ کمی صبر کنید', attempts: th.attempts, limit: th.limit, retry_after_s: th.retry_after_s },
+        429,
+        { 'retry-after': String(th.retry_after_s) }
+      );
+    }
+    const record = await getPasswordRecord(env);
+    const good = await verifyPasswordRecord(record, String(body.password ?? ''));
+    if (!good) {
+      const n = await noteFailedLogin(env, request);
+      return json(
+        {
+          ok: false,
+          error: 'رمز درست نیست',
+          attempts: n.attempts,
+          attempts_left: Math.max(0, n.limit - n.attempts),
+          retry_after_s: n.retry_after_s,
+        },
+        401,
+        { 'retry-after': String(n.retry_after_s) }
+      );
+    }
+    await clearFailedLogins(env, request);
+    const token = await issueSession(env);
+    return json({ ok: true, session_days: SESSION_DAYS }, 200, { 'set-cookie': sessionCookie(token) });
+  }
+
+  if (path === '/api/logout' && method === 'POST') {
+    return json({ ok: true }, 200, { 'set-cookie': clearCookie() });
+  }
+
+  // تنظیم/دیدنِ قفل — فقط با توکن admin (نه با کوکی، تا کسی از داخل پنل نتواند قفل را خاموش کند)
+  if (path === '/api/access' && method === 'GET') {
+    if (!authorized(request, env)) return json({ ok: false, error: 'توکن admin لازم است' }, 401);
+    const gate = await gateStatus(env);
+    const record = await getPasswordRecord(env);
+    return json({
+      ok: true,
+      ...gate,
+      record: recordHint(record),
+      session_days: SESSION_DAYS,
+      cookie: COOKIE,
+      note: 'قفل فقط ورودِ پنل است؛ /api/* مثل قبل با توکن کار می‌کند',
+    });
+  }
+
+  if (path === '/api/access' && method === 'POST') {
+    if (!authorized(request, env)) return json({ ok: false, error: 'توکن admin لازم است' }, 401);
+    const body = await readBody(request);
+    const pw = String(body.password ?? '');
+    if (!pw) return json({ ok: false, error: 'password لازم است (یا DELETE برای خاموش‌کردن)' }, 400);
+    try {
+      const res = await setPanelPassword(env, pw, now);
+      return json({ ok: true, ...res, note: 'فقط خروجی PBKDF2 ذخیره شد؛ خودِ رمز هیچ‌جا نوشته نمی‌شود' });
+    } catch (err) {
+      return json({ ok: false, error: String(err?.message || err) }, 400);
+    }
+  }
+
+  if (path === '/api/access' && method === 'DELETE') {
+    if (!authorized(request, env)) return json({ ok: false, error: 'توکن admin لازم است' }, 401);
+    return json({ ok: true, ...(await clearPanelPassword(env)) });
+  }
+
+  /* ─────────────── خودآزمایی ─────────────── */
+
+  if ((path === '/api/export/preflight' || path === '/api/preflight') && method === 'GET') {
+    // یا توکن (export/admin) یا نشستِ معتبرِ پنل — تا دکمهٔ «خودآزمایی» با همان
+    // رمزی که وارد پنل شده‌اید کار کند، ولی نتواند چیزی بنویسد.
+    const byToken = exportAuthorized(request, env);
+    const bySession = await isAuthorizedRequest(request, env).catch(() => false);
+    if (!byToken && !bySession) return json({ ok: false, error: 'توکن یا نشستِ پنل لازم است' }, 401);
+    return json(await preflight(env, { now }));
   }
 
   /* ─────────────── هدف‌ها ─────────────── */
