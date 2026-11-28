@@ -572,6 +572,9 @@ _ساخته‌شده: ۲۰۲۶-۱۱-۲۸ ۱۸:۴۰ UTC_
 | ۱۶:۴۵ | ریتمِ ۸/۱۲ از راهِ D1 + `next_scan_at` سررسیدشده؛ کشفِ نقصِ دروازهٔ بی‌کاری | همین §۲۳ |
 | ~۱۷:۰x | `bfbc71a0` = دروازه بیدارِ اسکن + درجِ کلیدهایِ تازه در `ensureSeedTargets`؛ seedِ ۱۲تاییِ دستی؛ چرخه با `active:True` شروع شد و discovered در یک ساعت +۲۶ | `/api/status` |
 
+| ۱۹:۳x | پوشِ `4755c6f..7761edf` با توکنِ نو ✓ و `QS_ADMIN_TOKEN` در Actions همگام شد — ولی **`Actions has been disabled for this user`** (مُهرِ حساب، نه مخزن): `runs total=0`، GraphQL صفر. یعنی loop آپلودِ خودکار از GitHub فعلاً نمی‌چرخد؛ تا رفعِ پرچم، `python3 tools/hf_upload.py` روی ماشینِ خودِ کاربر همان کار را می‌کند (بچ #۸ هم ظاهراً همین‌طور رفت — هیچ اجرا در Actions ثبت نشده). | `POST /actions/workflows/.../dispatches → 422` |
+| ۱۹:۳x | اثرِ ریتمِ نو روی حجم: discovered ۲۰۸۵→**۲۳۹۲** در ~۹۰ دقیقه، chunks ۱۶۴۰→**۲۰۱۸**، `docs_ready` ۳۳۳، تیکِ فعال | `/api/status` |
+
 | ۱۸:۳x | لاگِ کاربر: `Cannot access 'src' before initialization` — TDZِ `sCount` (استفاده پیش از `const src`)؛ رفعِ ترتیب + تستِ `panel` (منفی‌اش روی همان فایلِ باگ‌دارِ git گرفتار شد)؛ `ADMIN_TOKEN` نو با `secret put`؛ دیپلوی `6d08b6bb` | `GET /api/access` با bearer → ۲۰۰، بی‌bearer → ۴۰۱ |
 
 کامیت‌های `f639d4f` به بعد اگر روزی push نشدند: کدشان همین دیپلویِ جاری است و فرقی در رفتارِ
