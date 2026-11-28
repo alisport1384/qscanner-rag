@@ -15,16 +15,19 @@ import { getConfig, getState, setState } from './finder.js';
 import { TASK_CLASSIFY, TASK_GROUNDED_QA, TASK_UNCERTAINTY, draftTrainPair } from './rag.js';
 import { SCHEMA_VERSION } from './rag.js';
 import { clampInt, oneLine } from './util.js';
-import { scrub } from './clean.js';
+import { scrub, stripMarkup } from './clean.js';
 
 /** مرز انتشار: هرچه به HF می‌رود نباید تماس/کلید داشته باشد، حتی اگر منبع محلی keep_contact بزند. */
+// سانسور در لبهٔ انتشار: هرچه از D1 بیرون می‌رود یک بار دیگر markup/entity پاس
+// می‌شود، چون سطرهایِ قدیمیِ D1 پیش از اصلاحِ stripMarkup ذخیره شده‌اند و
+// بازبرداشتِ دستی برخلافِ اصلِ «بدونِ دخالتِ انسانی» است.
 function pubText(v, max = 300) {
-  return String(scrub(oneLine(v || '')).text || '').slice(0, max);
+  return String(scrub(oneLine(stripMarkup(v || ''))).text || '').slice(0, max);
 }
 
 /** برای متن بدنه: ساختار خطی حفظ می‌شود، فقط تماس‌ها/کلیدها حذف می‌شوند. */
 function pubBlock(v, max = 40000) {
-  return String(scrub(v || '').text || '').slice(0, max);
+  return String(scrub(stripMarkup(v || '')).text || '').slice(0, max);
 }
 
 export const EXPORT_LAYERS = ['raw', 'clean', 'rag', 'train'];

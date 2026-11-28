@@ -144,6 +144,30 @@ export function placeMentions(text) {
 }
 
 const PHONE_RE = /(?:\+98|0098|0)?9\d{9}|(?:0[1-8]\d{9})/g;
+// مثالِ نقضی که PHONE_RE تنها نمی‌گرفت: «0912 003 1521» و «۰۹۱۲-۲۳۴-۵۶۷۸» (اسکرپ تلگرامی
+// و اکثر سایت‌ها شماره را دسته‌بندی‌شده یا با ارقام فارسی می‌نویسند). شل‌ترش می‌کنیم و
+// بعد از اعتبارسنجیِ تعدادِ رقم در scrub به کار می‌بریم؛ وگرنه ردیفِ «6 22 25 31 …»
+// قیمت‌نامه به‌اشتباه سرخ می‌شد.
+const PDI = '[0-9\u06F0-\u06F9\u0660-\u0669]';
+const PND = `(?<!${PDI})`; // آغازِ تطبیق نباید وسطِ یک عددِ بلندتر باشد
+const PEND = `(?!${PDI})`; // و پایانِ آن هم نباید به رقمِ دیگری بچسبد (مثلاً «1399 1400 1401»)
+const PSEP = '[ \\t\u00a0\u2009\u200a\u200c\u200e\u200f\\-/\u2012-\u2015]';
+// همراه: ۱۰ رقم با پیش‌شمارهٔ 0/98 و رقمِ اول ۹ — ثابت‌شماره: 0 + کد + ۸ رقم
+const PHONE_SPACED_RE = new RegExp(
+  `${PND}(?:\\+\\s?98|00\\s?98)?[0\u06F0\u0660]?${PSEP}?[9\u06F9\u0669](?:${PDI}|${PSEP}){7,12}${PDI}${PEND}` +
+    `|${PND}[0\u06F0\u0660][1-8\u06F1-\u06F8\u0661-\u0668](?:${PDI}|${PSEP}){7,12}${PDI}${PEND}`,
+  'g',
+);
+/** «واقعاً شماره است؟» — رقم‌ها را جدا کن، پیش‌شماره را بردار، قالب را بشمار. */
+export function isPhoneLike(chunk) {
+  const d = String(chunk || '')
+    .replace(/[\u06F0-\u06F9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[^0-9]/g, '')
+    .replace(/^(?:0098|98)/, '');
+  if (/^0?9\d{9}$/.test(d)) return true;
+  return /^0[1-8]\d{8,9}$/.test(d);
+}
 const CARD_RE = /\b(?:6037|6104|6219|6221|5022|5057|6273|5058)\d{12}\b/g;
 const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]{2,}/g;
 const ADDRESS_RE = /(?:آدرس|نشانی|خـیابان|خیابان|بلوار|بزرگراه|کوچه|پلاک|طبقه|واحد|انبار|کارخانه)[^\n]{0,120}/g;
@@ -161,7 +185,9 @@ export function contactLines(text, { max = 3 } = {}) {
 
 export function hasContact(text) {
   const s = String(text || '');
-  return /(?:\+98|0098|0)?9\d{9}/.test(s) || /[\w.+-]+@[\w-]+\.[\w.-]{2,}/.test(s);
+  if (/(?:\+98|0098|0)?9\d{9}/.test(s) || /[\w.+-]+@[\w-]+\.[\w.-]{2,}/.test(s)) return true;
+  const loose = s.match(PHONE_SPACED_RE);
+  return Boolean(loose && loose.some(isPhoneLike));
 }
 
-export const CONTACT_PATTERNS = { PHONE_RE, EMAIL_RE, CARD_RE, ADDRESS_RE };
+export const CONTACT_PATTERNS = { PHONE_RE, PHONE_SPACED_RE, EMAIL_RE, CARD_RE, ADDRESS_RE };

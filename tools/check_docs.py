@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -186,6 +187,9 @@ def cmd_check(_args) -> int:
     src["wrangler.toml"] = read("wrangler.toml")
     src["package.json"] = read("package.json")
     allsrc = "\n".join(src.values())
+    # کلیدهای تنظیماتِ آموزشِ Qwen در train/llama-factory هم «پشتوانه» شمرده می‌شوند
+    for q in sorted(Path(ROOT, "train").rglob("*.yaml")) if Path(ROOT, "train").is_dir() else []:
+        allsrc += "\n" + q.read_text(encoding="utf-8")
     schema = read("schema.sql")
     scripts = set(json.loads(read("package.json")).get("scripts", {}).keys())
     bad: list[str] = []

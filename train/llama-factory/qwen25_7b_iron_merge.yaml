@@ -1,0 +1,15 @@
+# ادغامِ LoRA در مدلِ پایه (مرحلۀ ۶ راهنمایِ فایلِ کنارِ همین):
+#   llamafactory-cli export train/llama-factory/qwen25_7b_iron_merge.yaml
+# خروجی یک مدلِ مستقلِ bf16 است که مستقیمِ vLLM/transformers بالا می‌آید.
+# اگر قصدِ انتشار در Hub دارید، export_hub* را باز نکنید تا «بدونِ توکنِ بیگانه» بماند؛
+# بعد از انتشارِ دستی در Repo Settings تگ‌ها را ست کنید: base_model=Qwen/Qwen2.5-7B-Instruct
+# این فایلِ config تنها با کلیدهایِ رسمیِ LLaMA-Factory کار می‌کند؛ هیچ مسیرِ مطلق ندارد.
+
+model_name_or_path: Qwen/Qwen2.5-7B-Instruct
+adapter_name_or_path: saves/qwen2.5-7b-iron/lora/sft
+template: qwen
+finetuning_type: lora
+export_dir: models/qwen2.5-7b-iron-sft-merged
+export_size: 4
+export_device: cpu
+export_legacy_format: false

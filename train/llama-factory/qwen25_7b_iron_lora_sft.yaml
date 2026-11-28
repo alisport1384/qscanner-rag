@@ -1,0 +1,81 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# آموزشِ Qwen2.5-7B-Instruct روی دادهٔ QScanner-RAG — LoRA، مرحلهٔ SFT
+#
+# پیش‌نیازها (ترتیبِ اجرا همین است؛ هیچ دخلِ دستیِ دیگری لازم نیست):
+#   1) ساختِ بچ و آپلود: خودکار با کرون‌واردکر (یا دکمۀ پنل) — بچِ «open» بسته می‌شود.
+#   2) دانلودِ دیتاست از Hub و ممیزی:
+#        hf download AliErfun/AAIP-iron-data --repo-type dataset --local-dir hf-staging
+#        python3 tools/validate_dataset.py hf-staging            # باید صفر FAIL دهد
+#   3) برچسبِ انسانی روی نمونه‌های مشکوک (پنل یا POST /api/labels) تا لایهٔ train پر شود،
+#      سپس ساختِ لایهٔ train در آپلودِ بعد با: hf_upload.py --include-draft-train (موقت)
+#   4) تقسیمِ میزبان‌محور:
+#        python3 tools/make_train_split.py hf-staging --out train-data
+#   5) آموزش:
+#        pip install "llamafactory[torch,metrics]"        # یا ایمیج llamafactory/llamafactory
+#        llamafactory-cli train train/llama-factory/qwen25_7b_iron_lora_sft.yaml
+#   6) ادغام و انتشارِ LoRA:
+#        llamafactory-cli export train/llama-factory/qwen25_7b_iron_merge.yaml
+#
+# سخت‌افزار: با bf16 دو کارتِ ۲۴ گیگ؛ با یک ۴۰۹۰، `quantization_bit: 4` را باز کن (QloRA).
+# نکتهٔ امنیتی: مدلِ آموزش‌دیده از این داده «شمارهٔ تماس» نمی‌بیند — سانسور در لبهٔ
+# انتشار انجام شده و validate_dataset همان را مثالِ نقض می‌گیرد.
+# ═══════════════════════════════════════════════════════════════════════════
+
+### مدل
+model_name_or_path: Qwen/Qwen2.5-7B-Instruct
+template: qwen
+flash_attn: auto
+# quantization_bit: 4          # یک‌کارتی؟ این و quantization_method را باز کنید
+# quantization_method: bnb
+
+### مرحله
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target: all               # همهٔ ماتریس‌هایِ خطی — برای زبانِ فارسیِ تخصصی لازم‌تر است
+# train_on_prompt: false       # پیش‌فرض همین است: زیان فقط روی چرخهٔ assistant حساب می‌شود
+
+### داده — همان چیزی که tools/make_train_split.py می‌سازد (dataset_info.json کنارش است)
+dataset_dir: train-data
+dataset: qscanner_sft
+eval_dataset: qscanner_eval    # میزبان‌هایِ eval از train بیرون‌اند؛ نشتِ داده نداریم
+cutoff_len: 2048               # rag.est_tokens در validate_dataset بر همین عدد هشدار می‌دهد
+overwrite_cache: true
+preprocessing_num_workers: 8
+packing: false                 # اسنادِ جدول‌دار؛ بسته‌بندیِ کاذب همسایگی‌ها را قاطی می‌کند
+
+### تعلیم
+num_train_epochs: 3.0
+learning_rate: 1.0e-4
+lr_scheduler_type: cosine
+warmup_ratio: 0.03
+weight_decay: 0.01
+max_grad_norm: 1.0
+per_device_train_batch_size: 2
+per_device_eval_batch_size: 2
+gradient_accumulation_steps: 8   # مؤثر = ۱۶ (دو کارت) — با یک کارت به ۱۶ برسانید
+bf16: true
+gradient_checkpointing: true
+
+### ارزیابی و ذخیره — «برداشتنِ چِک‌پوینتِ تصادفی» ممنوع: فقط بهترینِ eval_loss
+eval_strategy: steps
+eval_steps: 25
+save_strategy: steps
+save_steps: 25
+save_total_limit: 3
+load_best_model_at_end: true
+metric_for_best_model: eval_loss
+early_stopping_patience: 6
+logging_steps: 5
+report_to: none
+seed: 20261128
+output_dir: saves/qwen2.5-7b-iron/lora/sft
+
+### بازتولید‌پذیریِ محیط (راهنما — export را خودِ پوسته انجام دهد)
+# HF_HOME=./.hf  WANDB_DISABLED=true  CUDA_VISIBLE_DEVICES=0,1
+# پس از آموزش، همین سنجهٔ repo را روی خروجیِ متنیِ مدل اجرا کنید (تولیدِ dry با do_predict):
+#   predict_with_generate: true   max_new_tokens: 192
+#   temperature: 0.15  top_p: 0.9   # خروجیِ «هدیهٔ زبانی» نه خلاقیت

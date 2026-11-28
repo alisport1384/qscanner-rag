@@ -8,7 +8,7 @@
  */
 
 import { collapseSpaces, normalizeText, normRe, oneLine, splitSentences, hash64, tokenize } from './util.js';
-import { CONTACT_PATTERNS, isNonIndustry, productCategory, tradeEvidence } from './lex.js';
+import { CONTACT_PATTERNS, isNonIndustry, isPhoneLike, productCategory, tradeEvidence } from './lex.js';
 
 export const CATEGORIES = [
   'price_list',
@@ -81,6 +81,17 @@ export function scrub(text, { keepContact = false } = {}) {
       removed.phone++;
       return m.length >= 11 ? '[REDACTED_PHONE]' : m;
     });
+    // «0912 003 1521» از PHONE_REِ سفت در می‌رود؛ اینجا با اعتبارسنجیِ رقم می‌آید.
+    // فقط نامزدهایی که جداکننده دارند (باقیِ کارِ پاسِ بالا هست) و شرطِ isPhoneLike.
+    const { PHONE_SPACED_RE } = CONTACT_PATTERNS;
+    if (PHONE_SPACED_RE) {
+      out = out.replace(new RegExp(PHONE_SPACED_RE.source, 'g'), (m) => {
+        if (!/[\s\u00a0\u200c/\-\u2012-\u2015]/.test(m)) return m;
+        if (!isPhoneLike(m)) return m;
+        removed.phone++;
+        return '[REDACTED_PHONE]';
+      });
+    }
   }
   return { text: out, removed, removedAny: Object.values(removed).some((n) => n > 0) };
 }
@@ -113,6 +124,33 @@ const BOILERPLATE_LINES = [
 // دارند و داخل attribute خودشان `<` و `>` رد می‌شود؛ هر کرانی اینجا نشتی می‌دهد.
 const MARKUP_RESIDUE_RE = /<\\?\/?[a-zA-Z!][^<>]*>/g; // `<div>` و `<\/div>` (اسلش فرار‌شده در JSON)
 
+// مثالِ نقض (دادهٔ واقعیِ hf-staging، ۳۰ سندِ clean): «خانه &raquo; قیمت ورق سیاه» و
+// «10.000.000 تومان &ndash; 11.000.000 تومان» — پرچینِ تگ، نامِ موجودیتِ HTML را نمی‌دید.
+// اولِ کار decode می‌شود تا &lt;div&gt; دوباره تگ شود و پاسِ بعد ببرَد؛ هرچه ماند حذف.
+const NAMED_ENTITIES = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", acute: '´',
+  ndash: '\u2013', mdash: '\u2014', laquo: '\u00ab', raquo: '\u00bb',
+  ldquo: '\u201c', rdquo: '\u201d', lsquo: '\u2018', rsquo: '\u2019',
+  hellip: '\u2026', bull: '\u2022', middot: '\u00b7', copy: '\u00a9',
+  reg: '\u00ae', trade: '\u2122', times: '\u00d7', divide: '\u00f7',
+  deg: '\u00b0', plusmn: '\u00b1', frac12: '\u00bd', sup2: '\u00b2', sup3: '\u00b3',
+  euro: '\u20ac', pound: '\u00a3', larr: '\u2190', rarr: '\u2192', harr: '\u2194',
+  sect: '\u00a7', para: '\u00b6', dagger: '\u2020', permil: '\u2030', prime: '\u2032',
+};
+const ENTITY_RE = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,9});/g;
+function decodeEntity(_, body) {
+  if (body[0] === '#') {
+    const code = body[1] === 'x' || body[1] === 'X'
+      ? parseInt(body.slice(2), 16)
+      : parseInt(body.slice(1), 10);
+    // کنترلی‌ها و فضای تهیِ نا‌معنا دور ریخته می‌شوند؛ بقیه یک نویسه می‌شوند
+    if (!Number.isFinite(code) || code < 32) return ' ';
+    try { return String.fromCodePoint(code); } catch { return ' '; }
+  }
+  const v = NAMED_ENTITIES[body.toLowerCase()];
+  return v === undefined ? ' ' : v;
+}
+
 /**
  * خط‌های کد/CSS. ملاک تمیز: خط **فقط ASCII** باشد و شکل declaration داشته باشد.
  * متن فارسی (حتی «قیمت: ۲۵٬۰۰۰ تومان») هرگز این شرط را ندارد، پس حفظ می‌شود.
@@ -134,7 +172,9 @@ export function isCodeLine(line) {
 export function stripMarkup(text) {
   let out = String(text || '');
   for (let i = 0; i < 3; i++) {
-    const next = out.replace(MARKUP_RESIDUE_RE, ' ');
+    const next = out
+      .replace(ENTITY_RE, decodeEntity)
+      .replace(MARKUP_RESIDUE_RE, ' ');
     if (next === out) break;
     out = next;
   }

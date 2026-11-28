@@ -183,4 +183,27 @@ assert.notEqual(k1, docKeyOf('site:ahan.com/price', 'https://ahan.com/price', '2
   assert.ok(out.droppedLines >= 9, `حذف‌ها شمرده شدند: ${out.droppedLines}`);
 }
 
-console.log('✅ clean.test.js — scrub، boilerplate، طبقه‌بندی، کیفیت، شبه‌تکراری، کلید ردیف');
+// ─── نشتی‌هایِ گرفته‌شده در ممیزیِ hf-staging (دورهٔ «بازدید کیفی») ───
+{
+  const t = stripMarkup('خانه &raquo; قیمت ورق &ndash; ۲۲٬۵۰۰ &nbsp; تومان &#8204; &xyzzy;');
+  assert.ok(t.includes('»') && t.includes('–'), 'موجودیت‌های نام‌دارِ HTML ترجمه می‌شوند');
+  assert.ok(t.includes('\u200c'), 'نیم‌فاصلهٔ عددی (&#8204;) به شکل درستِ زندهٔ خودش برمی‌گردد، نه فضای دورریختنی');
+  assert.ok(!/&(?:raquo|ndash|nbsp|\d+|xyzzy);/.test(t), 'هیچ entity خامی در متن نمی‌ماند');
+  assert.match(t, /۲۲٬۵۰۰/, 'ارقام فارسی و جداکنندهٔ هزارگان دست‌نخورده‌اند');
+  const dbl = stripMarkup('&lt;script&gt;alert(1)&lt;/script&gt;');
+  assert.ok(!/</.test(dbl), 'فرارِ دوبلِ entity تگِ نو نمی‌سازد');
+  // واژهٔ alert(1) به‌عنوان متنِ معمولی می‌ماند (رفتارِ از قبلِ مقصود: تگ می‌رود، متن می‌ماند)
+  assert.ok(!/<script/i.test(dbl), 'پوششِ اجرایی برنمی‌گردد');
+  const keep = stripMarkup('ورق A&amp;B با کیفیت');
+  assert.match(keep, /A&B/, '«A&B» که موجودیتِ معتبر است به فضایش تبدیل نمی‌شود…');
+}
+{
+  const hit = scrub('استعلام: 0912 003 1521 یا ۰۹۱۲-۲۳۴-۵۶۷۸ و +98 912 345 67 89');
+  assert.equal((hit.text.match(/REDACTED_PHONE/g) || []).length, 3, 'شماره‌های دسته‌بندی‌شده (لاتین و فارسی) سرخ می‌شوند');
+  const neg = scrub('سایزهای 6 22 25 31 32 40 50 برای سال 1399 1400 — کد 9112-3344 و 22٬500 تومان');
+  assert.equal(neg.removed.phone, 0, 'مثالِ نقضِ بیش‌برداشت: ردیفِ سایز/سال/کد هرگز شماره نیست');
+  const ll = scrub('تلفن کارخانه: 021 2239 7540 — فکس 021-22397541');
+  assert.equal((ll.text.match(/REDACTED_PHONE/g) || []).length, 2, 'ثابتِ جداکننده‌دار هم گرفته شد');
+}
+
+console.log('✅ clean.test.js — scrub، boilerplate، طبقه‌بندی، کیفیت، شبه‌تکراری، کلید ردیف، entity، شمارهٔ جداکننده‌دار');
