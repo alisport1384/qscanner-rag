@@ -319,6 +319,11 @@ assert.equal(idle.idle, true, `تیک بی‌کار باید سریع برگرد
 assert.equal(fetchFn.calls.length, callsBeforeIdle, 'تیک بی‌کار هیچ درخواست خروجی نمی‌زند');
 assert.equal(idle.active, false);
 
+// نقصِ دروازه (دیپلوی ۲۸/۱۱): صف‌ها خالی + اسکنِ رسیده → باید چرخه شروع شود، نه idle
+await setState(env, { ...(await getState(env)), active: false, next_scan_at: NOW + 31 * 3600_000 - 60_000 }, NOW + 31 * 3600_000);
+const waking = await runTick(env, { now: NOW + 31 * 3600_000, forceTrigger: false, fetchFn });
+assert.notEqual(waking.idle, true, 'اسکنِ رسیده حتی با صف‌هایِ خالی باید چرخه را بیدار کند');
+
 const forced = await runTick(env, { now: NOW + 31 * 3600_000, forceTrigger: true, fetchFn });
 assert.ok(forced.phases, 'تیک اجباری فازها را گزارش می‌کند');
 assert.ok(forced.subrequests <= 26, `بودجهٔ تیک: ${forced.subrequests}`);

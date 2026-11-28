@@ -41,7 +41,10 @@ export async function runTick(
       env.DB.prepare(`SELECT 1 AS ok FROM docs WHERE status = 'raw' LIMIT 1`).first(),
       env.DB.prepare(`SELECT 1 AS ok FROM sources WHERE state = 'ok' AND readable = 1 AND next_harvest_at <= ?1 LIMIT 1`).bind(now).first(),
     ]);
-    const work = Boolean(pendingTask || pendingVerify || pendingRaw || pendingHarvest) || state.active || dueUploadInfo.due;
+    // «dueScan» هم کار است: مثالِ نقضِ production ۲۰۲۶-۱۱-۲۸ — بعد از ackِ بچ #۸ همهٔ صف‌ها
+    // خالی شد و next_scan_at سررسید، ولی دروازه به اسکنِ رسیده نگاه نمی‌کرد و چرخه تا
+    // سررسید برداشتِ بعدی (۳ ساعت بعد) نخوابید. کشفِ خودتداوم‌بخش نباید منتظرِ کارِ بقیه بماند.
+    const work = Boolean(pendingTask || pendingVerify || pendingRaw || pendingHarvest) || state.active || dueUploadInfo.due || dueScan;
     if (!work) {
       const light = { ...state, last_tick_at: now };
       await setState(env, light, now);
