@@ -441,6 +441,39 @@ async function seedPipeline(env) {
   assert.equal(dump(env, 'export_batches').length, 1, 'بسته‌ها دست‌نخورده‌اند');
 }
 
+// ── ۶.۵) چراغِ «آخرین خطا» وقتی بازیابی شد سبز می‌شود ──────────────────
+{
+  const { env } = panelEnv();
+  await seedPipeline(env);
+  const packed = await packBatch(env, { now: REAL, maxRows: 500 });
+  const ACKED_AT = REAL - 2 * 3600_000; // ack دو ساعت پیش؛ سنِ بسته‌ها را حول همین می‌چرخانیم
+  await env.DB.prepare(`UPDATE export_batches SET status='acked', uploaded_at=?1, acked_at=?1 WHERE id=?2`)
+    .bind(ACKED_AT, packed.batch.id).run();
+  const pf = async () => (await data(env, '/api/export/preflight', { token: 'export-token' })).data;
+
+  assert.ok(!(await pf()).checks.some((c) => c.id === 'upload.last_failure'), 'خطایی نبود → چراغی هم نیست');
+
+  const fail = (at) => env.DB.prepare(
+    `INSERT INTO export_batches (id, status, records, docs_rows, chunks_rows, bytes, created_at, packed_at, note)
+     VALUES (97, 'failed', 3, 3, 6, 1200, ?1, ?1, 'خطایِ گذرایِ شبکه')`
+  ).bind(at).run();
+
+  await fail(REAL - 72 * 3600_000); // قدیمی‌تر از بستهٔ موفق → باید «بازیابی شد» باشد
+  const rec = (await pf()).checks.find((c) => c.id === 'upload.last_failure');
+  assert.equal(rec.status, 'ok', `بستهٔ موفقِ بعدی خطا را پاک می‌کند (گرفتیم: ${rec.status} • ${rec.detail})`);
+  assert.match(rec.detail, /بازیابی شد/, `توضیحِ بازیابی: ${rec.detail}`);
+  assert.match(rec.detail, /#97/, 'شمارهٔ بستهٔ شکست‌خورده هم نوشته می‌شود');
+
+  await env.DB.prepare(`UPDATE export_batches SET packed_at=?1, created_at=?1 WHERE id=97`).bind(REAL - 60_000).run(); // خطا یک‌ساعتِ پیش = تازه‌تر از ack
+  const un = (await pf()).checks.find((c) => c.id === 'upload.last_failure');
+  assert.equal(un.status, 'warn', `خطایِ تازه بی‌پاسخ می‌ماند → زرد (گرفتیم: ${un.status})`);
+  assert.match(un.detail, /بستهٔ موفقی پس از آن نرفته/, `پیامِ زرد: ${un.detail}`);
+  const g = await pf();
+  assert.equal(g.counts.fail, 0, 'زرد هیچ‌وقت fail نمی‌سازد');
+  assert.equal(g.verdict, 'warn', `verdict=${g.verdict}`);
+  assert.equal(g.ok, true, 'ok یعنی «قرمزی نیست»');
+}
+
 // ── ۷) مسیرهای دادهٔ استاتیک نباید درگیر قفل شوند ───────────────────────
 {
   const { env } = panelEnv();

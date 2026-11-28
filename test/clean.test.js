@@ -151,7 +151,7 @@ assert.notEqual(k1, docKeyOf('site:ahan.com/price', 'https://ahan.com/price', '2
   assert.equal(lines.filter((l) => l.includes('سایز 16')).length, 1, 'سطر جدولِ یکتا دست‌نخورده است');
   assert.ok(lines.some((l) => l.includes('سایز 18')), 'سطر جدولِ دیگر هم مانده');
   assert.ok(out.droppedLines >= 6, `تکرارها شمرده و حذف شدند: ${out.droppedLines}`);
-  // نرمال‌سازی قبل از مقایسه: همان خط با نیم‌فاصله/يو differently باید شناسایی شود
+  // نرمال‌سازی پیش از مقایسه: همان خط با نیم‌فاصله/املایِ متفاوت هم باید شناسایی شود
   const variants = ['قیمت آهن‌آلات امروز', 'قیمت آهن آلات امروز', 'قیمت آهن‌آلات امروز'].join('\n');
   assert.equal(prepareText(variants).text.split('\n').length, 1, 'تغییرات املاییِ بی‌معنا تکرار حساب می‌شود');
 }

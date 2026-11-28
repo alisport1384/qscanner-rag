@@ -65,6 +65,7 @@ npm run db:seed                              # کاشتِ هدف‌های پیش
 | پیش‌نمایشِ آپلود (بدونِ ارسال) | `python3 tools/hf_upload.py --dry-run` |
 | اجرای فوریِ آپلودر از CLI | `gh workflow run hf-upload.yml -f mode=one -f batch=<id>` |
 | بازنشانیِ یک بستهٔ گیرکرده | `curl -s -X POST $BASE/api/export/fail -d '{"batch_id":<id>}'` |
+| توکنِ HF باطل شد | `./tools/rotate_hf_token.sh set` بعد `verify` (فقط Actions secret؛ بدونِ دیپلوی) |
 | گذاشتن/برداشتنِ رمزِ ورودِ پنل | `POST`/`DELETE $BASE/api/access` با `ADMIN_TOKEN` (BUILD.md §۱۳) |
 
 ## وضعیتِ امروز (خودکار ساخته می‌شود)
@@ -95,7 +96,8 @@ src/      worker: index.js (دروازه+روتینگ) api.js (۲۸ مسیر) ti
           pipeline.js clean.js rag.js lex.js classify.js export.js db.js usage.js limits.js
           access.js (قفلِ پنل) preflight.js (خودآزمایی) util.js hash.js targets.js engines.js
 public/   index.html — پنل تک‌فایل، RTL، بدونِ هیچ وابستگیِ بیرونی
-tools/    hf_upload.py (آپلودرِ HF)  seed-targets.mjs  dev-fixture.sql
+tools/    hf_upload.py (آپلودرِ HF)  rotate_hf_token.sh (چرخشِ HF_TOKEN)  check_docs.py (سنجهٔ سند)
+          seed-targets.mjs  dev-fixture.sql
 test/     ۹ فایل تستِ واحد با ماکِ D1 (بدونِ شبکه، بدونِ wrangler)
 .github/  workflows/hf-upload.yml — ارسالِ خودکار، هر ۱۰ دقیقه، حالت‌های auto/one/dry
 schema.sql wipe.sql BUILD.md docs/

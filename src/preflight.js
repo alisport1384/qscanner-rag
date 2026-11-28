@@ -1,5 +1,5 @@
 /**
- * خودآزمایی («preflight») — جوابِ این سؤال که «آیا همه‌چیز بدون دخالت من می‌چرخد؟»
+ * خودآزمایی («preflight») — جوابِ این پرسش که «آیا همه‌چیز بدون دخالت من می‌چرخد؟»
  *
  * هر check چیزی را *واقعاً* امتحان می‌کند، نه فقط نگاه‌کردن به یک عدد:
  *   • نوشتنِ واقعی روی D1 (ردیفِآزمایی + پاک‌کردنش)
@@ -201,9 +201,18 @@ export async function preflight(env, { now = Date.now() } = {}) {
         'هنوز هیچ بسته‌ای تأیید نشده — اگر تازه ساخته‌اید طبیعی است (اولین بسته در ریتم بعدی می‌رود)'));
     }
     if (lastFailed) {
-      const age = now - Number(lastFailed.packed_at || lastFailed.created_at || now);
-      checks.push(mk('upload.last_failure', 'آخرین بستهٔ ناموفق', WARN,
-        `#${lastFailed.id} • ${ageText(age)} • ${String(lastFailed.note || 'بی‌یادداشت').slice(0, 120)} — ردیف‌هایش به صف برگشته`));
+      const fAt = Number(lastFailed.packed_at || lastFailed.created_at || 0);
+      const dAt = lastDone ? Number(lastDone.acked_at || lastDone.uploaded_at || lastDone.packed_at || lastDone.created_at || 0) : 0;
+      // یک بستهٔ موفقِ **بعد از** خطا یعنی بازیابی: خطای تاریخی نباید همیشه زرد بماند،
+      // وگرنه چراغ بی‌معنی می‌شود و خطایِ واقعیِ تازه لابه‌لای یادداشت‌های کهنه گم می‌شود.
+      const recovered = fAt > 0 && dAt > fAt;
+      const age = now - (fAt || now);
+      checks.push(mk('upload.last_failure', 'آخرین بستهٔ ناموفق', recovered ? OK : WARN,
+        `#${lastFailed.id} • ${ageText(age)} • ${String(lastFailed.note || 'بی‌یادداشت').slice(0, 120)}` +
+        (recovered
+          ? ` — بازیابی شد: بستهٔ #${lastDone.id} پس از آن تأیید و پاک شد`
+          : ' — ردیف‌هایش به صف برگشته و هنوز بستهٔ موفقی پس از آن نرفته')
+      ));
     }
   } catch (err) {
     checks.push(mk('upload.loop', 'حلقهٔ آپلود (Actions)', FAIL, String(err?.message || err).slice(0, 140)));

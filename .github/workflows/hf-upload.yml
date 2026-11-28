@@ -80,7 +80,7 @@ jobs:
           QS_ADMIN_TOKEN: ${{ secrets.QS_ADMIN_TOKEN }}
           HOURS: ${{ inputs.upload_hours }}
         run: |
-          if ! [[ "$HOURS" =~ ^[0-9]+$ ]]; then echo "upload_hours باید عددِ صحيح باشد: '$HOURS'"; exit 1; fi
+          if ! [[ "$HOURS" =~ ^[0-9]+$ ]]; then echo "upload_hours باید عددِ صحیح باشد: '$HOURS'"; exit 1; fi
           curl -sS -X POST "$QS_API/api/config" \
             -H "authorization: Bearer $QS_ADMIN_TOKEN" \
             -H 'content-type: application/json' \

@@ -112,7 +112,7 @@ cron */5 ──►│ runTick: search → harvest → rag → export → idle (�
 
 ## ۶) پاک‌سازی — چرا و چطور
 
-هر قانون یک باگِ واقعیِ ميدانی را بسته است.
+هر قانون یک باگِ واقعیِ میدانی را بسته است.
 
 | قانون | کجا | چرا |
 |---|---|---|
@@ -209,6 +209,45 @@ cron */5 ──►│ runTick: search → harvest → rag → export → idle (�
 ۶) باطل‌کردنِ کلیدِ کهنه در GitHub/HF. اگر فقط `HF_TOKEN` بمیرد: بسته‌ها `open` می‌مانند، داده سالم
 است، و اولین اجرایِ پس از جایگزینی همان‌ها را می‌برد (§۱۴ِ `upload.loop`).
 
+### ۱۱.۱ اگر `HF_TOKEN` باطل/منقضی شد (تنها رازی که ممکن است بمیرد)
+
+**کجا عوض می‌شود: GitHub → این مخزن → Settings → Secrets and variables → Actions → `HF_TOKEN`.**
+همین. نه در پنل جایی هست، نه در Worker، نه در D1/KV — و عمداً این‌طور است: تا وقتی توکن فقط در
+Actions است، به‌دست‌آمدنِ Worker یا API‌هایش هیچ قدرتی برای انتشار نمی‌دهد. برای همین لازم نیست
+چیزی دیپلوی یا ریستارت شود.
+
+دستوری (اسکریپتِ مخزن، بدونِ echo و بدونِ history):
+
+```bash
+./tools/rotate_hf_token.sh set        # توکن را از stdin/پرامپتِ پنهان می‌گیرد، می‌سنجد، ست می‌کند
+./tools/rotate_hf_token.sh verify     # اجرای dry در Actions: «🔑 HF: <حساب>» در لاگ یعنی زنده است
+./tools/rotate_hf_token.sh ship       # یک اجرای mode=auto تا بستهٔ باز معطلِ کرون نماند
+```
+
+چهار چیزی که اسکریپت انجام می‌دهد و خودت می‌توانی دستی هم بکنی:
+
+۱. **شکل**: باید `hf_` + حروف/ارقام باشد و هیچ کاراکتر غیرASCII نداشته باشد (نسخهٔ «ماسک‌شده» که در
+   چت/لاگ با `…` کوتاه شده، همین‌جا رد می‌شود — همان باگی که یک بار آپلود را خراب کرد).
+۲. **اعتبار**: `https://huggingface.co/api/whoami-v2` با همان توکن؛ اگر حساب با مالکِ مخزن
+   (`AliErfun`) نخواند، هشدار می‌دهد.
+۳. **نوشتن**: `gh secret set HF_TOKEN --repo <repo> --body …` (مقدار فقط از stdin).
+۴. **اثبات**: یک اجرای `mode=dry` و خواندنِ لاگِ همان اجرا.
+
+`set` را می‌توانی با `gh` هم یکی‌یکی بزنی:
+
+```bash
+read -rs T                                   # توکن را می‌خواند و چاپ نمی‌کند
+curl -s -H "authorization: Bearer $T" https://huggingface.co/api/whoami-v2 | head -c 120
+printf %s "$T" | gh secret set HF_TOKEN --repo alisport1384/qscanner-rag --body "$(cat)"
+unset T
+```
+
+**در فاصله‌ای که توکن مرده است چه می‌شود؟** هیچ چیزِ ویرانگر: بسته‌ها `open` می‌مانند، ردیف‌ها در D1
+می‌مانند، شمارنده‌ها تکان نمی‌خورند، و `preflight` با چراغِ قرمزِ `upload.loop` شمارهٔ بسته و دو دستورِ
+راه‌حل را می‌گوید. بعد از `set`، اولین اجرایِ خودکارِ Actions همان بسته را می‌برد. اگر توکن را
+«read-only» گذاشته باشی، `upload_folder` با ۴۰۳/۴۰۱ می‌شکند و تکرارِ بی‌فایده هم نمی‌کند
+(`transient_error` فقط ۴۲۹/۵xx/timeout را دوباره تلاش می‌کند) — یعنی توکنِ Write لازم است.
+
 ## ۱۲) پنل
 
 `public/index.html` — یک فایل، RTL، بدونِ منبعِ بیرونی. پنج عددِ بالا + جدولِ بسته‌ها + منابع + هدف‌ها
@@ -272,7 +311,7 @@ npx wrangler kv key list --binding PANEL_KV --remote                      # چه
 | `engines` | آماده/کول‌داون/بلاکِ موتورها | بلاکِ گسترده → کشف کند می‌شود |
 | `cadence` | `upload_hours` و فاصله تا بستهٔ بعدی | ریتمِ دست‌کاری‌شده |
 | `upload.loop` | بستهٔ `open` بیش از `STALL_HOURS=24` | Actions خوابیده یا توکن مرده — با دو دستورِ راه‌حل |
-| `upload.last_failure` | آخرین بستهٔ `failed` + ردیف‌های برگشتی | باید نگاه شود (زرد) |
+| `upload.last_failure` | آخرین بستهٔ `failed`؛ اگر بستهٔ موفقی **بعد از** آن ack شده باشد سبزِ «بازیابی شد» است | خطایِ بی‌پاسخ (هنوز بستهٔ موفقی پس از آن نرفته) = زرد |
 | `queue` | صف‌ها و چانک‌های بی‌سند | انسدادِ یک لایه |
 
 `ok` یعنی «هیچ قرمزی نیست» (زرد مانعِ انتشار نیست). `fixes[]` فهرستِ کارِ قابل‌کپی است و `needs_you`
@@ -335,7 +374,7 @@ curl -s -X POST $BASE/api/config -H "authorization: Bearer $ADMIN" -d '{"upload_
 # ۴) آزادکردنِ یک بستهٔ گیرکرده (ردیف‌ها دوباره آماده می‌شوند)
 curl -s -X POST $BASE/api/export/fail -H "authorization: Bearer $EXP" -d '{"batch_id":8,"note":"دستی"}'
 
-# ۵) ارسالِ دستیِ فوریِ یک بسته + تماشاى لاگ
+# ۵) ارسالِ دستیِ فوریِ یک بسته + تماشای لاگ
 gh workflow run hf-upload.yml --repo alisport1384/qscanner-rag -f mode=one -f batch=8
 ID=$(gh run list --repo alisport1384/qscanner-rag -w hf-upload.yml --json databaseId -q '.[0].databaseId')
 gh run watch $ID --repo alisport1384/qscanner-rag
@@ -412,7 +451,9 @@ npx wrangler d1 execute qscanner_rag --remote --command "SELECT status, COUNT(*)
 نشست، محدودکننده، preflight با ۱۵ چراغ، ۴۰۹/۵۰۰).
 
 قبلِ هر دیپلوی: `npm test` • `python3 -m py_compile tools/hf_upload.py` •
-`npm run docs:check` (تازه‌کردنِ عددِ §۲۰: `npm run docs`) • `npx wrangler deploy` — و بعدِ دیپلوی یک
+`npm run docs:check` (که جاروبِ املایِ فارسیِ کل مخزن را هم می‌زند: شکلِ عربیِ `U+064A`/`U+0643`/
+`U+0629`/`U+0640` بیرونِ کلاسِ رجیکسِ نرمال‌ساز، نویسهٔ CJK، و `…` چسبیده در شناسه؛ تازه‌کردنِ عددِ
+§۲۰: `npm run docs`) • `npx wrangler deploy` — و بعدِ دیپلوی یک
 `GET /api/export/preflight` برای دیدنِ ۱۵ چراغِ سبز/زرد.
 
 ## ۱۹) سقف‌ها و نگهبان‌ها
@@ -440,7 +481,7 @@ npx wrangler d1 execute qscanner_rag --remote --command "SELECT status, COUNT(*)
 | سند ذخیره‌شده | `docs_stored` | ۲۹۵ |
 | آمادهٔ بسته‌بندی | `docs_ready` | ۲۷۶ |
 | چانک نوشته‌شده | `chunks_written` | ۱٬۶۴۰ |
-| بستهٔ چیده‌شده (كل عمر) | `export_batches_open` | ۷ |
+| بستهٔ چیده‌شده (کل عمر) | `export_batches_open` | ۷ |
 | بستهٔ تأییدشده روی HF | `export_batches_uploaded` | ۳ |
 | بستهٔ failed (تاریخی) | `export_batches_failed` | ۴ |
 | رکورد روی HF | `records_uploaded` | ۱٬۹۴۷ |
@@ -460,8 +501,8 @@ _ساخته‌شده: ۲۰۲۶-۱۱-۲۸ ۱۰:۵۵ UTC_
 
 ## ۲۱) کارهای باز و گام‌های بعدی
 
-- بستهٔ #۴ در `failed` تاريخی مانده و یک چراغِ زرد می‌سازد؛ یا بازنشانیِ‌اش با `POST /api/export/fail`
-  (تا دوباره بسته‌بندی شود) یا پذیرفتنِ یادداشتش.
+- بستهٔ #۴ در `failed` تاریخی مانده بود و چراغِ `upload.last_failure` را زرد نگه می‌داشت؛ با قاعدهٔ
+  «بازیابی» (§۱۴) پس از دیپلویِ این نسخه خودش سبز می‌شود، چون #۵ تا #۷ بعد از آن تأیید شده‌اند.
 - سندِ تبلیغیِ «بله» هنوز در `price_list` است → `POST /api/labels {"verdict":"reject","note":"تبلیغ اپ"}`.
 - سهمِ `train` از برچسبِ انسانی (`labels`) رشد می‌کند؛ `train_auto_draft` فعلاً پیش‌نویسِ خودکار است.
 - پنل روی originِ خودش قفل است؛ اگر بخواهی روی میزبانِ دیگری (مثلاً یک Space خصوصی) بچرخد، باید

@@ -67,7 +67,7 @@ def build_status_block(status: dict, pre: dict, counts: dict | None) -> str:
         ("سند ذخیره‌شده", "docs_stored", num(c.get("docs_stored", 0))),
         ("آمادهٔ بسته‌بندی", "docs_ready", num(c.get("docs_ready", 0))),
         ("چانک نوشته‌شده", "chunks_written", num(c.get("chunks_written", 0))),
-        ("بستهٔ چیده‌شده (كل عمر)", "export_batches_open", num(c.get("export_batches_open", 0))),
+        ("بستهٔ چیده‌شده (کل عمر)", "export_batches_open", num(c.get("export_batches_open", 0))),
         ("بستهٔ تأییدشده روی HF", "export_batches_uploaded", num(c.get("export_batches_uploaded", 0))),
         ("بستهٔ failed (تاریخی)", "export_batches_failed", num(c.get("export_batches_failed", 0))),
         ("رکورد روی HF", "records_uploaded", num(c.get("records_uploaded", 0))),
@@ -138,13 +138,51 @@ IGNORE_SYM = {
 }
 ALLOW_EXTRA_PATH = {"https://huggingface.co", "https://github.com"}
 
+# ── جاروبِ املایِ فارسی (در سند و کد) ─────────────────────────────────────
+# این نویسه‌ها شکلِ عربی‌اند و در فارسی غلطِ املایی حساب می‌شوند؛ تنها جایِ درستِ آنها
+# کلاس‌هایِ رجیکسِ نرمال‌ساز است (src/util.js) یا ورودیِ تستِ همان نرمال‌ساز.
+ARABIC_GLYPHS = {   # خودِ نویسه‌ها با escape می‌آیند تا این فایل هم به ترازِ خودش پایبند بماند
+    "\u064a": "یِ عربی (U+064A) ← «ی» فارسی",
+    "\u0649": "الف مقصوره (U+0649) ← «ی» فارسی",
+    "\u0643": "کاف عربی (U+0643) ← «ک» فارسی",
+    "\u0629": "ت مربوطهٔ عربی (U+0629) ← «ه»",
+    "\u0624": "واو همزه‌دار عربی (U+0624) ← «و»",
+    "\u0640": "تطویل (U+0640) ← حذف",
+}
+LINT_ALLOW_FILE = {"src/util.js"}          # خودِ نرمال‌ساز
+LINT_ALLOW_MARK = ("normalizeText(", "replace([", "RE = /", "buildTermRe", "خـیابان", "(?=$|")
+LINT_EXT = (".js", ".py", ".md", ".toml", ".html", ".sql", ".yml", ".sh")
+
+
+def lint_persian() -> list[str]:
+    out: list[str] = []
+    for root, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", ".git", ".wrangler", "hf-staging", ".cache")]
+        for fn in sorted(files):
+            if not fn.endswith(LINT_EXT):
+                continue
+            p = os.path.relpath(os.path.join(root, fn), ROOT)
+            if p in LINT_ALLOW_FILE:
+                continue
+            for i, line in enumerate(open(os.path.join(root, fn), encoding="utf-8").read().split("\n"), 1):
+                if any(m in line for m in LINT_ALLOW_MARK):
+                    continue
+                for ch, why in ARABIC_GLYPHS.items():
+                    if ch in line:
+                        j = line.index(ch)
+                        out.append(f"املایِ عربی در {p}:{i} → {why} :: …{line[max(0, j - 22):j + 16].strip()}…")
+    return out
+
 
 def cmd_check(_args) -> int:
     docs = {p: read(p) for p in ("BUILD.md", "README.md")}
     src = {f"src/{f}": read("src/" + f) for f in os.listdir(os.path.join(ROOT, "src")) if f.endswith(".js")}
     src["public/index.html"] = read("public/index.html")
     src[".github/workflows/hf-upload.yml"] = read(".github/workflows/hf-upload.yml")
-    src["tools/hf_upload.py"] = read("tools/hf_upload.py")
+    tdir = os.path.join(ROOT, "tools")
+    for fn in sorted(os.listdir(tdir)):
+        if os.path.isfile(os.path.join(tdir, fn)) and not fn.startswith(".") and "__pycache__" not in fn:
+            src[f"tools/{fn}"] = read(f"tools/{fn}")
     src["wrangler.toml"] = read("wrangler.toml")
     src["package.json"] = read("package.json")
     allsrc = "\n".join(src.values())
@@ -153,8 +191,11 @@ def cmd_check(_args) -> int:
     bad: list[str] = []
 
     for name, t in docs.items():
-        for ep in sorted(set(re.findall(r"/api/[a-z][a-z0-9/-]*", t))):
-            ep = ep.rstrip(".,")
+        for m in re.finditer(r"/api/[a-z][a-z0-9/-]*", t):
+            ep = m.group(0).rstrip(".,")
+            prev = t[max(0, m.start() - 40):m.start()].rsplit(" ", 1)[-1]
+            if "://" in prev:
+                continue  # آدرسِ میزبانِ بیرونی (نمونه: huggingface.co/api/whoami-v2) — نه مسیرِ ما
             if ep not in src["src/api.js"] and not ep.startswith("/api/dataset"):
                 bad.append(f"endpointِ بدونِ پشتوانه در api.js → {ep}")
         for f in sorted(set(re.findall(r"(?:src|tools|public|test|docs|\.github(?:/workflows)?)/[\w./-]*[\w-]\.[a-z]{2,5}(?![\w.])", t))):
@@ -189,6 +230,7 @@ def cmd_check(_args) -> int:
                 bad.append(f"«…» چسبیده در شناسه (آلودگیِ ماسکه‌سازی) → {ln}: {line.strip()[:60]}")
             if any(0x4E00 <= ord(ch) <= 0x9FFF for ch in line):
                 bad.append(f"نویسهٔ CJK (نشتِ ترجمه) → {ln}: {line.strip()[:60]}")
+    bad.extend(lint_persian())
     if BEGIN not in docs["BUILD.md"] or END not in docs["BUILD.md"]:
         bad.append("BUILD.md نشانهٔ STATUS ندارد → §۲۰ دستی شده است")
     # §۲۰ باید دقیقاً همان چیزی باشد که از نمونه‌های docs/ بازتولید می‌شود (نه عددِ دستی)
@@ -218,7 +260,7 @@ def cmd_check(_args) -> int:
             print("  •", b)
         return 1
     print(f"✓ {sum(len(read(p).splitlines()) for p in ('BUILD.md', 'README.md'))} خط سند با کد سازگار است "
-          f"(مسیرها، نامک‌ها، varها، نویسه‌ها)")
+          f"(مسیرها، نامک‌ها، varها، املایِ فارسیِ کل مخزن)")
     return 0
 
 
