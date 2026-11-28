@@ -210,6 +210,38 @@ def sha256_of(files):
     return h.hexdigest(), total
 
 
+def check_hf_token(token: str, ua: str = USER_AGENT) -> str:
+    """اعتبارسنجی زودهنگامِ توکن، پیش از آن‌که کاری سوختة شود.
+
+    دقیقاً همان اشتباهی که یک بار کل آپلود را با `UnicodeEncodeError` بی‌صدا خراب کرد:
+    توکنِ ماسک‌شده (که در لاگ/چت با «…» کوتاه می‌شود) کپی می‌شود. هدر HTTP فقط ASCII
+    می‌پذیرد، پس خطا جای واقعی را نشان نمی‌دهد. این تابع زود و صریح می‌گوید کجاست.
+    """
+    if not token:
+        raise SystemExit("❌ HF_TOKEN خالی است")
+    if any(ord(c) > 127 for c in token):
+        bad = sorted({c for c in token if ord(c) > 127})
+        raise SystemExit(
+            f"❌ توکن HF کاراکتر غیرASCII دارد ({', '.join(repr(c) for c in bad)}) — "
+            "احتمالاً نسخهٔ ماسک‌شده/کوتاه‌شده را کپی کرده‌اید؛ خودِ مقدار کامل را بگذارید"
+        )
+    if not token.startswith("hf_"):
+        raise SystemExit("❌ توکن HF باید با `hf_` شروع شود")
+    req = urllib.request.Request(
+        "https://huggingface.co/api/whoami-v2",
+        headers={"authorization": f"Bearer {token}", "accept": "application/json", "user-agent": ua},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            who = json.loads(r.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"❌ توکن HF رد شد ({e}) — از https://huggingface.co/settings/tokens نوع Write لازم است") from e
+    name = who.get("name", "?")
+    role = ((who.get("auth") or {}).get("accessToken") or {}).get("role", "?")
+    log(f"  🔑 HF: {name} (نقش: {role})")
+    return name
+
+
 def upload_to_hf(files, staging: Path, repo: str, token: str, private: bool, tag: str) -> str:
     from huggingface_hub import HfApi  # type: ignore
 
@@ -249,6 +281,17 @@ def main() -> int:
     ap.add_argument("--user-agent", default=USER_AGENT, help="اگر Cloudflare خطای ۱۰۱۰ داد، یک UA مرورگرگونه بدهید")
     ap.add_argument("--dry-run", action="store_true", help="بخوان و بساز، ولی آپلود/ack نکن")
     args = ap.parse_args()
+
+    # توکن را *پیش از* هر کاری می‌سنجیم: وگرنه بسته pack می‌شود و فقط ته کار می‌فهمیم
+    # دسترسی نبودیم (و یک بار هم با توکن ماسک‌شده، خطا UnicodeEncodeError بی‌ربط بود).
+    if not args.dry_run and args.repo:
+        who = check_hf_token(args.hf_token or os.environ.get("HF_TOKEN", ""), args.user_agent)
+        ns = args.repo.split("/")[0] if "/" in args.repo else ""
+        if ns and ns != who:
+            raise SystemExit(
+                f"❌ فضای ریپو «{ns}» با دارندهٔ توکن «{who}» یکی نیست "
+                f"(حساس به بزرگی/کوچکی حرف‌ها) — آدرس پروفایل HF را ببینید"
+            )
 
     st = api(args.api, "/api/export/status", token=args.token, ua=args.user_agent)
     if not st.get("ok"):
