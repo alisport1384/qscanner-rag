@@ -210,6 +210,21 @@ def sha256_of(files):
     return h.hexdigest(), total
 
 
+def check_hf_deps() -> None:
+    """پیش‌سنجیِ وابستگی — خطای روشن به‌جای ModuleNotFoundError وسط آپلود.
+
+    لازم است چون آپلودر روی ماشین/cronِ شما اجرا می‌شود و آنجا ممکن است
+    huggingface_hub نصب نباشد (یا در محیط virtualenv دیگری باشد).
+    """
+    try:
+        import huggingface_hub  # noqa: F401
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(
+            "❌ پکیج huggingface_hub نصب نیست/خراب است "
+            f"({e}) — نصبش کنید: python3 -m pip install --upgrade huggingface_hub"
+        ) from e
+
+
 def check_hf_token(token: str, ua: str = USER_AGENT) -> str:
     """اعتبارسنجی زودهنگامِ توکن، پیش از آن‌که کاری سوختة شود.
 
@@ -240,6 +255,56 @@ def check_hf_token(token: str, ua: str = USER_AGENT) -> str:
     role = ((who.get("auth") or {}).get("accessToken") or {}).get("role", "?")
     log(f"  🔑 HF: {name} (نقش: {role})")
     return name
+
+
+def transient_error(e: Exception) -> bool:
+    """خطاهای شبکه/سرویس که با صبرکردن درست می‌شوند (نه ۴۰۱/۴۰۴/۴۲۲)."""
+    status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+    try:
+        status = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status = None
+    if status is not None:
+        return status == 429 or status >= 500
+    text = f"{type(e).__name__} {e}".lower()
+    return any(k in text for k in ("timed out", "timeout", "connection", "reset by peer",
+                                    "temporarily unavailable", "bad gateway", "service unavailable",
+                                    "502", "503", "504", "eof occurred"))
+
+
+def check_remote(repo: str, token: str, staging: Path, files, ua: str = USER_AGENT) -> None:
+    """هر فایلِ ساخته‌شده باید در راه دور با همان اندازه باشد؛ وگرنه ack نمی‌فرستیم.
+
+    بدون این، یک کامیت نصفه باعث می‌شد ردیف‌ها از D1 پاک شوند در حالی که داده روی HF
+    کامل نیست. ACK آخرین گام است *چون* غیرقابل‌بازگشت‌ترین گام است (§۸.۵).
+    """
+    req = urllib.request.Request(
+        f"https://huggingface.co/api/datasets/{repo}/tree/main?recursive=true",
+        headers={"authorization": f"Bearer {token}", "accept": "application/json", "user-agent": ua},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            rows = json.loads(r.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(f"❌ راستی‌آزمایی راه دور ممکن نشد ({e}) — ack نفرستادم؛ بسته open می‌ماند") from e
+    remote = {x["path"]: int(x.get("size", -1)) for x in rows if x.get("type") == "file"}
+    missing, mismatch = [], []
+    for f in files:
+        rel = Path(f).relative_to(staging).as_posix()
+        want = Path(f).stat().st_size
+        got = remote.get(rel)
+        if got is None:
+            missing.append(rel)
+        elif got != want:
+            mismatch.append(f"{rel} (محلی {want:,} • راه دور {got:,})")
+    if missing or mismatch:
+        raise SystemExit(
+            "❌ کامیت ناقص روی HF: " + " • ".join(
+                x for x in (f"{len(missing)} فایل نایاب" if missing else "",
+                            f"{len(mismatch)} فایل با اندازهٔ ناهمخوان" if mismatch else "") if x)
+            + f" — {'; '.join((missing + mismatch)[:3])} | ack نفرستادم، ردیف‌ها در D1 سالم‌اند"
+        )
+    log(f"  🔍 راه دور تأیید شد: {len(files)} فایل، اندازه‌ها یکسان")
 
 
 def upload_to_hf(files, staging: Path, repo: str, token: str, private: bool, tag: str) -> str:
@@ -286,16 +351,10 @@ def main() -> int:
                     help="قفلِ ریتم را کنار بزن و همین حالا بسته بساز/بفرست")
     args = ap.parse_args()
 
-    # توکن را *پیش از* هر کاری می‌سنجیم: وگرنه بسته pack می‌شود و فقط ته کار می‌فهمیم
-    # دسترسی نبودیم (و یک بار هم با توکن ماسک‌شده، خطا UnicodeEncodeError بی‌ربط بود).
-    if not args.dry_run and args.repo:
-        who = check_hf_token(args.hf_token or os.environ.get("HF_TOKEN", ""), args.user_agent)
-        ns = args.repo.split("/")[0] if "/" in args.repo else ""
-        if ns and ns != who:
-            raise SystemExit(
-                f"❌ فضای ریپو «{ns}» با دارندهٔ توکن «{who}» یکی نیست "
-                f"(حساس به بزرگی/کوچکی حرف‌ها) — آدرس پروفایل HF را ببینید"
-            )
+    # توکن HF عمداً *اینجا* سنجیده نمی‌شود: اگر پیش از دروازهٔ ریتم سنجیده شود،
+    # هر اجرای بی‌کارِ cron (که هیچ چیزی برای ارسال ندارد) هم با توکنِ نبود/منقضی
+    # قرمز می‌شود. سنجش به لحظهٔ «واقعاً می‌خواهم آپلود کنم» موکول شده — پایینِ همان
+    # بلوک، درست پیش از upload_to_hf. ببین: «اعتبارسنجی توکن» در ادامه.
 
     st = api(args.api, "/api/export/status", token=args.token, ua=args.user_agent)
     if not st.get("ok"):
@@ -352,10 +411,35 @@ def main() -> int:
         if not args.repo:
             raise SystemExit("❌ --repo لازم است (یا HF_REPO)")
         hf_token = args.hf_token or os.environ.get("HF_TOKEN", "")
-        if not hf_token:
-            raise SystemExit("❌ HF_TOKEN تنظیم نشده — برای سوختن‌نشدن بسته ack نمی‌فرستم")
-        url = upload_to_hf(files, staging, args.repo, hf_token, private=not args.public, tag=f"#{batch_id}/{day}")
+        check_hf_deps()
+        who = check_hf_token(hf_token, args.user_agent)  # خطای روشن، پیش از سوختنِ زمان
+        ns = args.repo.split("/")[0] if "/" in args.repo else ""
+        if ns and ns != who:
+            raise SystemExit(
+                f"❌ فضای ریپو «{ns}» با دارندهٔ توکن «{who}» یکی نیست "
+                "(حساس به بزرگی/کوچکی حرف‌ها) — آدرس پروفایل HF را ببینید"
+            )
+
+        # خطاهای گذرا (شبکه/۵xx/۴۲۹) ارزش بی‌کار‌رفتنِ یک بسته را ندارند:
+        # سه تلاش با بازگشت، و فقط اگر *واقعاً* نشد بسته failed می‌شود (ردیف‌ها می‌مانند).
+        url = ""
+        for try_no in range(1, 4):
+            try:
+                url = upload_to_hf(files, staging, args.repo, hf_token,
+                                   private=not args.public, tag=f"#{batch_id}/{day}")
+                break
+            except SystemExit:
+                raise
+            except Exception as e:  # noqa: BLE001
+                if not transient_error(e) or try_no == 3:
+                    raise
+                wait = 20 * try_no
+                log(f"  ⚠️ تلاش {try_no} خطای گذرا داد ({type(e).__name__}: {str(e)[:110]}) — {wait} ثانیه صبر و دوباره")
+                time.sleep(wait)
         log(f"  ⬆️  {url}")
+
+        # ack پیش از تأییدِ presence یعنی پریدنِ داده؛ پس اول راه دور را می‌سنجیم.
+        check_remote(args.repo, hf_token, staging, files, args.user_agent)
 
         api(args.api, "/api/export/uploaded", token=args.token, method="POST", body={
             "batch_id": batch_id, "records": len(lines), "bytes": total_bytes, "sha256": digest, "note": url[:180],

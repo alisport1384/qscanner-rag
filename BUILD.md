@@ -349,6 +349,52 @@ gh run watch -R alisport1384/qscanner-rag
 اگر آپلود در میانه خراب شود، بسته `failed` می‌شود و ردیف‌ها به صف برمی‌گردند
 (§۸.۵) — یعنی اجرای بعدی از سرِ همان داده ادامه می‌دهد، بدون تکرار و بدون سوختن رکورد.
 
+### ۸.۸) هر کلید کجا زندگی می‌کند (و چرا توکن HF داخل Worker نیست)
+
+| کلید | کجا | چرا آنجا | اگر اشتباه‌جا برود |
+|---|---|---|---|
+| `ADMIN_TOKEN` | **Cloudflare → Worker secret** | احراز پنل/`/api/*`؛ هر لحظه از پنل لازم است | — |
+| `EXPORT_TOKEN` | **Cloudflare → Worker secret** | توکنِ *خواندنیِ* بسته برای آپلودر؛ فقط pack/payload/uploaded/ack/fail را باز می‌کند | — |
+| `CF_API_TOKEN`/`CF_ACCOUNT_ID`/`CF_D1_ID` | **Cloudflare → Worker secret** | فقط برای آمار مصرف D1 در `/api/usage` | — |
+| `HF_TOKEN` | **فقط GitHub Actions secret** (`HF_TOKEN`) | نوشتن روی حساب شما؛ هیچ نیازی نیست Worker آن را ببیند | اگر داخل Worker برود: هر کسی که به پنل/یک endpoint آسیب‌پذیر دسترسی پیدا کند، حقِ نوشتن روی حساب HF شما را دارد. Worker یک endpoint عمومی روی `*.workers.dev` است. |
+| `QS_EXPORT_TOKEN`, `QS_ADMIN_TOKEN` | **GitHub Actions secret** | همان توکن‌های Worker، برای step «تنظیم ریتم» | — |
+
+یعنی **نه**، لازم نیست کلید HF را در اسکنر ذخیره کنید؛ و عمداً هم این‌طور نباشد.
+اسکنر هیچ‌وقت مستقیم به HF وصل نمی‌شود — فقط بسته را می‌چیند و منتظر می‌ماند.
+
+#### اگر توکن HF باطل/منقضی شد چه می‌شود (هیچ داده‌ای نمی‌سوزد)
+
+ترتیب ایمن در `tools/hf_upload.py` این است — و هر پله قبل از پلهٔ بعدی شکست می‌خورد:
+
+1. `check_hf_deps()` — نبودِ `huggingface_hub` را با پیامِ نصب می‌گوید (نه ModuleNotFoundError خام).
+2. دروازهٔ ریتم: اگر چیزی برای ارسال نباشد، **خروج ۰**. پس cron با توکنِ خراب هم
+   قرمز نمی‌شود؛ اجرای بی‌کار، خطا نیست. (این قبلاً برعکس بود و هر ۱۰ دقیقه یک
+   اجرای قرمز می‌ساخت.)
+3. `check_hf_token()` — `whoami-v2`: صراحتاً می‌گوید توکن خالی/غیرASCII/ردشده است یا
+   فضای `--repo` با دارندهٔ توکن نمی‌خواند.
+4. آپلود با سه تلاش و بازگشت برای خطاهای گذرا (`transient_error`: ۴۲۹/۵xx/تایم‌اوت/قطعی).
+5. `check_remote()` — فهرست راه دور با اندازهٔ محلی مقایسه می‌شود؛ اگر حتی یک فایل
+   نایاب یا ناهماندازه بود، **ack فرستاده نمی‌شود**.
+6. تازه بعد `uploaded` و `ack`.
+
+نتیجه: با توکنِ باطل، مرحلهٔ ۳ work را متوقف می‌کند → بسته `open` می‌ماند، ردیف‌ها در D1
+دست‌نخورده‌اند، و پس از درست‌کردن توکن اجرای بعدی همان بسته را می‌برد. تنها هزینه،
+تأخیر است. اگر خودِ آپلود نصفه بماند، بسته `failed` و ردیف‌ها به صف برمی‌گردند (§۸.۵).
+
+#### عوض‌کردنِ توکن (چرخش) — دو دقیقه، بدون تغییر کد
+
+```bash
+# ۱) توکن تازه در https://huggingface.co/settings/tokens (نوع Write یا Fine-grained + repo.write)
+# ۲) در GitHub: Settings → Secrets and variables → Actions → repository secrets → HF_TOKEN → Update
+#    (یا با gh):
+gh secret set HF_TOKEN -R alisport1384/qscanner-rag < newtoken.txt
+# ۳) تأیید سریع از همین‌جا (بدون pack و بدون ack):
+python3 tools/hf_upload.py --api https://qscanner-rag.alisport1384.workers.dev \
+  --token <EXPORT_TOKEN> --repo AliErfun/AAIP-iron-data --dry-run --force
+```
+
+---
+
 ---
 
 ## ۹) پنل: پنج عدد و بقیهٔ چیزها
