@@ -32,6 +32,8 @@
 - Worker **هیچ‌وقت چیزی بیرون نمی‌فرستد** جز payloadِ خواندنی؛ فقط کشف/برداشت/پاک‌سازی/بسته‌بندی.
 - ارسال به HF فقط از GitHub Actions انجام می‌شود، چون توکنِ HF آن‌جاست ( Worker توکنِ HF ندارد).
 - D1 صف است، نه بایگانی: به‌محضِ `ack`شدنِ یک بسته، ردیف‌هایش پاک می‌شوند (سقفِ ۵۰۰MB).
+- مصرفِ دیتاست هم نیمه‌خودکار است: `validate_dataset.py` صافیِ داده را اثبات می‌کند،
+  `make_train_split.py` تقسیمِ بدونِ نشت می‌سازد، و دو فایلِ `train/llama-factory/` آموزش را اجرا می‌کنند.
 
 ## نصبِ کامل از صفر
 
@@ -58,13 +60,16 @@ npm run db:seed                              # کاشتِ هدف‌های پیش
 |---|---|
 | تست‌های واحد (۱۰ فایل) | `npm test` |
 | دیپلوی | `npm run deploy` |
-| خودآزماییِ کاملِ سرویس (۱۵ چراغ) | `curl -s $BASE/api/export/preflight -H "authorization: Bearer $EXPORT_TOKEN"` |
+| خودآزماییِ کاملِ سرویس (چراغ‌ها پویا: پلتفرم، صف‌ها، ریتم، آپلود) | `curl -s $BASE/api/export/preflight -H "authorization: Bearer $EXPORT_TOKEN"` |
 | تازه‌کردنِ عددِ سند | `npm run docs` (و سنجشِ اسناد با کد: `npm run docs:check`) |
 | تیکِ اجباریِ کرون | `curl -s -X POST $BASE/api/scan/trigger -H "authorization: Bearer $ADMIN_TOKEN" -d '{"force":true}'` |
 | بسته‌بندیِ فوری | `curl -s -X POST $BASE/api/export/pack -H "authorization: Bearer $EXPORT_TOKEN" -d '{}'` |
 | پیش‌نمایشِ آپلود (بدونِ ارسال) | `python3 tools/hf_upload.py --dry-run` |
 | اجرای فوریِ آپلودر از CLI | `gh workflow run hf-upload.yml -f mode=one -f batch=<id>` |
 | بازنشانیِ یک بستهٔ گیرکرده | `curl -s -X POST $BASE/api/export/fail -d '{"batch_id":<id>}'` |
+| ممیزیِ دیتاستِ دانلودشده (پیشِ آموزش) | `python3 tools/validate_dataset.py hf-staging` (خودسنجی: `--self-test`) |
+| ساختِ تقسیمِ train/eval میزبان‌محور | `python3 tools/make_train_split.py hf-staging --out train-data` |
+| آموزشِ Qwen (روی ماشینِ GPUدار) | `llamafactory-cli train train/llama-factory/qwen25_7b_iron_lora_sft.yaml` |
 | توکنِ HF باطل شد | `./tools/rotate_hf_token.sh set` بعد `verify` (فقط Actions secret؛ بدونِ دیپلوی) |
 | گذاشتن/برداشتنِ رمزِ ورودِ پنل | `POST`/`DELETE $BASE/api/access` با `ADMIN_TOKEN` (BUILD.md §۱۳) |
 
@@ -98,6 +103,8 @@ src/      worker: index.js (دروازه+روتینگ) api.js (۲۸ مسیر) ti
 public/   index.html — پنل تک‌فایل، RTL، بدونِ هیچ وابستگیِ بیرونی
 tools/    hf_upload.py (آپلودرِ HF)  rotate_hf_token.sh (چرخشِ HF_TOKEN)  check_docs.py (سنجهٔ سند)
           seed-targets.mjs  dev-fixture.sql
+          validate_dataset.py (ممیزیِ دیتاست، مثالِ نقض‌محور)  make_train_split.py (تقسیمِ میزبان‌محور)
+train/    llama-factory/*.yaml — پیکربندیِ آمادهٔ آموزشِ Qwen2.5-7B (LoRA SFT و ادغام)
 test/     ۱۰ فایل تستِ واحد با ماکِ D1 (بدونِ شبکه، بدونِ wrangler): از بودجهٔ پلن تا قفلِ پنل
 .github/  workflows/hf-upload.yml — ارسالِ خودکار، هر ۱۰ دقیقه، حالت‌های auto/one/dry
 schema.sql wipe.sql BUILD.md docs/

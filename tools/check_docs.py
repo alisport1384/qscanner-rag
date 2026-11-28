@@ -98,7 +98,13 @@ def refresh_samples(base: str) -> None:
     """تازه‌کردنِ فایل‌های docs/ از Worker (برای §۲۰)."""
     for path, name in ((f"{base}/api/status", "docs/status-sample.json"),
                        (f"{base}/api/export/preflight", "docs/preflight-sample.json")):
-        data = json.dumps(load_json(path), ensure_ascii=False, indent=1) + "\n"
+        payload = load_json(path)
+        # مثالِ نقضِ تجربه‌شده ۲۸/۱۱: بدونِ QS_EXPORT_TOKEN، preflight پاسخِ «توکن لازم است» را
+        # داد و ۵۷ نویسه‌ایِ خطا جای نمونهٔ ۳٫۴KBِ سالم را گرفت. نمونه فقط با پاسخِ سالم بازنویسی می‌شود.
+        if (not isinstance(payload, dict)) or payload.get("ok") is False or len(str(payload)) < 200:
+            print(f"  ⚠️  {name}: پاسخِ خطا/کوتاه ← فایلِ کهنه نگه داشته شد (توکن لازم؟ QS_EXPORT_TOKEN)")
+            continue
+        data = json.dumps(payload, ensure_ascii=False, indent=1) + "\n"
         with open(os.path.join(ROOT, name), "w", encoding="utf-8") as fh:
             fh.write(data)
         print(f"  نو شد: {name} ({len(data)} نویسه)")
