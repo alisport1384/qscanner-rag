@@ -280,6 +280,10 @@ def main() -> int:
     ap.add_argument("--public", action="store_true", help="دیتاست عمومی (پیش‌فرض: خصوصی)")
     ap.add_argument("--user-agent", default=USER_AGENT, help="اگر Cloudflare خطای ۱۰۱۰ داد، یک UA مرورگرگونه بدهید")
     ap.add_argument("--dry-run", action="store_true", help="بخوان و بساز، ولی آپلود/ack نکن")
+    ap.add_argument("--only-when-due", action="store_true",
+                    help="اگر Worker خودش را وقتِ بسته‌بندی ندید، بی‌کار خارج شو (برای cron پرفرکانس)")
+    ap.add_argument("--force", action="store_true",
+                    help="قفلِ ریتم را کنار بزن و همین حالا بسته بساز/بفرست")
     args = ap.parse_args()
 
     # توکن را *پیش از* هر کاری می‌سنجیم: وگرنه بسته pack می‌شود و فقط ته کار می‌فهمیم
@@ -301,6 +305,18 @@ def main() -> int:
         f"• تاکنون: {c.get('records_uploaded', 0)} رکورد / {c.get('uploads_bytes', 0)} بایت")
 
     open_batch = next((b for b in st.get("batches", []) if b.get("status") == "open"), None)
+
+    # دروازهٔ ریتم: برای این‌که cron بتواند هر ۱۰ دقیقه بیدار شود و کاری نکند،
+    # تصمیم «وقتش هست یا نه» را خودِ Worker می‌گیرد (از config پنل) — نه اینجا.
+    # نکتهٔ مهم: بستهٔ *باز* همیشه فرستاده می‌شود، حتی اگر وقتش نرسیده باشد —
+    # وگرنه ردیف‌های قفل‌شدهٔ آن بسته تا ابد معلق می‌مانند.
+    due = bool((st.get("due") or {}).get("due"))
+    if args.only_when_due and not due and not args.force and not args.batch and not open_batch:
+        log(f"⏳ وقتِ ارسال نیست: {(st.get('due') or {}).get('reason', '')} — چیزی pack/apلود نشد")
+        return 0
+    if args.only_when_due and not due and open_batch and not args.force and not args.batch:
+        log(f"↩️ وقت ریتم نرسیده، اما بستهٔ #{open_batch['id']} باز است — همان را می‌برم")
+
     batch_id = args.batch or (int(open_batch["id"]) if open_batch else 0)
     if not batch_id:
         packed = api(args.api, "/api/export/pack", token=args.token, method="POST", body={"max_rows": args.limit}, ua=args.user_agent)
@@ -308,6 +324,8 @@ def main() -> int:
             log(f"ℹ️ چیزی برای ارسال نیست: {packed.get('reason') or st['due'].get('reason')}")
             return 0
         batch_id = int(packed["batch"]["id"])
+    if args.force:
+        log("⚡ اجرای forced: ریتم پنل نادیده گرفته شد")
     log(f"→ بستهٔ #{batch_id}")
 
     lines = []

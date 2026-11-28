@@ -1,0 +1,135 @@
+name: hf-upload
+
+# ارسال خودکار به Hugging Face.
+# Worker خودش فقط «بسته» می‌سازد؛ آپلود بیرون از Worker انجام می‌شود (توکن HF هرگز
+# نباید وارد Worker/پنل شود). این workflow هر ۱۰ دقیقه بیدار می‌شود و اگر ریتمِ پنل
+# (upload_hours) رسیده باشد — یا بستهٔ بازی موجود باشد — آن را می‌برد و ack می‌زند.
+# کنترل دستی: از تب Run workflow (mode=dry برای آزمایش، batch= برای یک بستهٔ مشخص).
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "خودکار = با دروازهٔ ریتمِ پنل • dry = خشک (بساز، آپلود/ack نکن) • one = فقط یک بستهٔ مشخص"
+        type: choice
+        required: false
+        default: auto
+        options: [auto, dry, one]
+      batch:
+        description: "شمارهٔ بسته برای mode=one (مثلاً 6)"
+        type: string
+        required: false
+        default: ""
+      include_draft:
+        description: "نمونه‌های train_auto_draft هم فرستاده شوند"
+        type: boolean
+        required: false
+        default: false
+      embed:
+        description: "embedding لایهٔ rag پر شود (سنگین؛ sentence-transformers نصب می‌شود)"
+        type: boolean
+        required: false
+        default: false
+      upload_hours:
+        description: "اختیاری: ریتم بسته‌بندی Worker را روی این عدد تنظیم کن (ساعت، 1..168)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hf-upload
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      QS_API: https://qscanner-rag.alisport1384.workers.dev
+      HF_REPO: AliErfun/AAIP-iron-data
+      MODE: ${{ inputs.mode }}
+      BATCH: ${{ inputs.batch }}
+      INCLUDE_DRAFT: ${{ inputs.include_draft }}
+      EMBED: ${{ inputs.embed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: نصب وابستگی‌ها
+        run: |
+          python -m pip install --quiet --upgrade huggingface_hub
+          if [ "${{ inputs.embed }}" = "true" ]; then
+            python -m pip install --quiet sentence-transformers
+          fi
+
+      # ریتم از همین‌جا هم تنظیم می‌شود (ورودیِ workflow_dispatch); اگر خالی بود، کاری نیست.
+      - name: تنظیم ریتم بسته‌بندی (اختیاری)
+        if: ${{ inputs.upload_hours != '' }}
+        env:
+          QS_ADMIN_TOKEN: ${{ secrets.QS_ADMIN_TOKEN }}
+          HOURS: ${{ inputs.upload_hours }}
+        run: |
+          if ! [[ "$HOURS" =~ ^[0-9]+$ ]]; then echo "upload_hours باید عددِ صحيح باشد: '$HOURS'"; exit 1; fi
+          curl -sS -X POST "$QS_API/api/config" \
+            -H "authorization: Bearer $QS_ADMIN_TOKEN" \
+            -H 'content-type: application/json' \
+            -d "{\"upload_hours\": $HOURS}" | head -c 200
+
+      - name: آپلود بسته
+        id: push
+        env:
+          QS_EXPORT_TOKEN: ${{ secrets.QS_EXPORT_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          ARGS="--only-when-due"
+          case "$MODE" in
+            dry) ARGS="--only-when-due --dry-run" ;;
+            one)
+              if ! [[ "${BATCH:-}" =~ ^[0-9]+$ ]]; then
+                echo "mode=one شمارهٔ بسته می‌خواهد (فیلد batch) — مثلاً batch=6"; exit 1
+              fi
+              ARGS="--batch $BATCH" ;;
+          esac
+          if [ "$INCLUDE_DRAFT" = "true" ]; then ARGS="$ARGS --include-draft-train"; fi
+          if [ "$EMBED" = "true" ]; then
+            ARGS="$ARGS --embed-model sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+          fi
+          python3 tools/hf_upload.py $ARGS 2>&1 | tee upload.log
+          {
+            echo "### آپلود HF — $(date -u '+%Y-%m-%d %H:%M') UTC"
+            echo '```'
+            grep -E "verify:|🗂|⬆️|بسته تأیید|وقتِ ارسال نیست|❌" upload.log | head -12
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: وضعیت پس از اجرا
+        if: always()
+        run: |
+          curl -sS "$QS_API/api/export/status" -o st.json || true
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          try:
+              d = json.loads(pathlib.Path("st.json").read_text(encoding="utf-8"))
+          except Exception:
+              print("(وضعیت خوانده نشد)"); raise SystemExit(0)
+          c = d.get("counters", {})
+          due = d.get("due", {})
+          print(f"- بسته‌های آپلودی: **{c.get('export_batches_uploaded', 0)}** • "
+                f"رکوردها: **{c.get('records_uploaded', 0)}** • "
+                f"بایت: {c.get('uploads_bytes', 0):,}")
+          print(f"- آمادهٔ بعدی: {due.get('ready', 0)} • {due.get('reason', '')}")
+          open_b = [b for b in d.get("batches", []) if b.get("status") == "open"]
+          if open_b:
+              print(f"- بازماندهٔ باز: #{open_b[0]['id']} ({open_b[0].get('records', 0)} رکورد)")
+          PY

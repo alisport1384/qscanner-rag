@@ -159,6 +159,13 @@
 
   <section>
     <h2>بسته‌های ارسال</h2>
+    <p class="hint" style="margin:0 0 8px">
+      ارسال به Hugging Face خودکار است (GitHub Actions هر ۱۰ دقیقه). «بازهٔ آپلود» بالا ریتم را تعیین می‌کند؛
+      برای «همین حالا» دکمهٔ بسته‌بندی را بزنید — بستهٔ باز حتماً در اجرای بعدی (≤۱۰ دقیقه) می‌رود.
+      <a href="https://github.com/alisport1384/qscanner-rag/actions/workflows/hf-upload.yml" target="_blank" rel="noopener">اجرای فوری / لاگ اجراها</a>
+      • <a href="https://huggingface.co/datasets/AliErfun/AAIP-iron-data" target="_blank" rel="noopener">دیتاست</a>
+      <span id="autoNote"></span>
+    </p>
     <div class="card scroll"><table id="tBatches"><thead><tr>
       <th>#</th><th>وضعیت</th><th>ردیف docs</th><th>چانک</th><th>رکورد</th><th>بایت</th><th>لایه‌ها</th><th>ساخته</th><th>آپلود</th><th>پاک‌شده</th><th>یادداشت</th>
     </tr></thead><tbody></tbody></table></div>
@@ -289,7 +296,10 @@
     $('ipDetail').textContent =
       `صف کشف ${nf(q.pending_tasks)} • در انتظار تأیید ${nf(q.sources_awaiting_verify)} • خام ${nf(q.docs_raw)} • ` +
       `آمادهٔ ارسال ${nf(q.docs_ready_unexported)} چانک ${nf(q.chunks_ready_unexported)} • ` +
-      `بستهٔ باز ${nf(q.open_batch_id || '—')} • ${st.upload?.reason || ''}`;
+      `بستهٔ باز ${nf((q.open_batch && q.open_batch.id) || '—')} • ${st.upload?.reason || ''}`;
+    const an = $('autoNote');
+    if (an) an.textContent = ` • خودکار: ${nf(c.records_uploaded || 0)} رکورد / ` +
+      `${nf(c.uploads_bytes || 0)} بایت روی HF • ${nf(c.rows_purged_after_upload || 0)} ردیف پس از تأیید پاک شده`;
 
     $('flow').innerHTML = FLOW.map(([k, label]) => {
       const v = c[k];

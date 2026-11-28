@@ -302,6 +302,53 @@ curl -X POST $QS_API/api/labels -H "authorization: Bearer $QS_EXPORT_TOKEN" \
 * اگر ردیفی قبلاً رد شده بود، `verdict:"keep"` او را به ابتدای صف ارسال برمی‌گرداند
   (نه به وسط بستهٔ بازِ در جریان).
 
+### ۸.۷) خودکارسازی کامل (GitHub Actions) — و کنترل دستی
+
+فایل `.github/workflows/hf-upload.yml` همان `tools/hf_upload.py` را اجرا می‌کند.
+چرا اینجا و نه داخل Worker؟ چون توکن Hugging Face نباید به Worker برسد ( Worker
+همان‌طور که در §۱۱ آمده فقط بسته می‌سازد) و چون نصب `sentence-transformers`/
+`huggingface_hub` در Worker مقدور نیست.
+
+**یک بار تنظیم (همین):**
+
+```bash
+# رازها (از آدرس مخزن → Settings → Secrets and variables → Actions → New repository secret)
+HF_TOKEN         # hf_... با مجوز Write
+QS_EXPORT_TOKEN  # همان توکن export پنل
+QS_ADMIN_TOKEN   # توکن admin پنل (فقط برای «تنظیم ریتم» لازم است)
+```
+
+**رفتار خودکار:** هر ۱۰ دقیقه یک runner بیدار می‌شود و `--only-when-due` می‌زند.
+یعنی:
+
+- اگر `next_upload_at` نرسیده باشد و بستهٔ بازی هم نباشد → هیچ کاری نمی‌کند (خروج ۰).
+- اگر Worker بسته‌ای باز ساخته باشد → **همان را می‌برد** (وگرنه ردیف‌های قفل‌شده
+  تا ابد معلق می‌ماندند).
+- اگر وقتش رسیده باشد → خودش pack می‌کند، می‌خواند، آپلود و ack می‌زند.
+
+پس «ریتم» همان فیلد **بازهٔ آپلود (ساعت)** در پنل است؛ لازم نیست cron را دست بزنید.
+
+**کنترل دستی (هر سه از همان‌جا):**
+
+| خواسته | کار |
+|---|---|
+| همین حالا برو | Actions → *Run workflow* → `mode: auto` با یک `upload_hours=1` موقت، **یا** خط فرمان: `gh workflow run hf-upload.yml -f mode=dry` برای پیش‌نمایش |
+| فقط یک بستهٔ خاص | `mode: one` + `batch: 7` |
+| پیش‌نمایش بدون آپلود | `mode: dry` |
+| تغییر زمان‌بندی | فیلد «بازهٔ آپلود» در پنل، یا همان *Run workflow* → `upload_hours: 6` |
+| فرستادن پیش‌نویس‌های train | تیک `include_draft` |
+| پرکردن embedding | تیک `embed` |
+
+از خط فرمان هم همین است:
+
+```bash
+gh workflow run hf-upload.yml -R alisport1384/qscanner-rag -f mode=dry
+gh run watch -R alisport1384/qscanner-rag
+```
+
+اگر آپلود در میانه خراب شود، بسته `failed` می‌شود و ردیف‌ها به صف برمی‌گردند
+(§۸.۵) — یعنی اجرای بعدی از سرِ همان داده ادامه می‌دهد، بدون تکرار و بدون سوختن رکورد.
+
 ---
 
 ## ۹) پنل: پنج عدد و بقیهٔ چیزها
