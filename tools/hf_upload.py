@@ -218,13 +218,19 @@ def upload_to_hf(files, staging: Path, repo: str, token: str, private: bool, tag
         client.create_repo(repo_id=repo, repo_type="dataset", private=private, exist_ok=True)
     except Exception as e:  # noqa: BLE001
         log(f"  ⚠️ create_repo (شاید از وب ساخته شده): {e}")
-    commit = client.upload_folder(
-        repo_id=repo,
-        repo_type="dataset",
-        folder_path=str(staging),
-        commit_message=f"qscanner-rag batch {tag} ({len(files)} فایل)",
-        ignore_metadata_errors=True,
-    )
+    kwargs = {
+        "repo_id": repo,
+        "repo_type": "dataset",
+        "folder_path": str(staging),
+        "commit_message": f"qscanner-rag batch {tag} ({len(files)} فایل)",
+    }
+    # huggingface_hub ≥1.0 پارامتر ignore_metadata_errors را برداشته؛ فقط اگر نسخهٔ
+    # محلی پشتیبانی‌اش کرد پاس می‌دهیم (وگرنه TypeError).
+    import inspect
+
+    if "ignore_metadata_errors" in inspect.signature(client.upload_folder).parameters:
+        kwargs["ignore_metadata_errors"] = True
+    commit = client.upload_folder(**kwargs)
     return str(getattr(commit, "commit_url", commit))
 
 

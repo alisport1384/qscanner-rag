@@ -54,7 +54,7 @@ npm install  # فقط wrangler (dev dependency)
 برای آپلود واقعی به HF:
 
 ```bash
-pip install huggingface_hub
+pip install huggingface_hub   # هر نسخه‌ای؛ آپلودر با قدیمی و جدید سازگار است
 # اختیاری (برای پرکردن embedding لایهٔ rag):
 pip install sentence-transformers
 ```
@@ -203,6 +203,13 @@ npm run deploy            # = npx wrangler deploy
 > متغیر محیطیِ ماشینِ آپلودر. Worker اصلاً نباید آن را ببیند (آپلودر بیرون از Worker کار می‌کند).
 
 ### ۸.۲) ساخت دیتاست
+
+> ⚠️ **Space نه، Dataset بله.** صفحهٔ `huggingface.co/new-space` (با انتخاب SDK مثل
+> Static/Gradio) برای میزبانی اپ است و ربطی به دادهٔ ما ندارد. اگر اشتباهی آنجا هستید،
+> نیازی به ساختن چیزی نیست: آپلودر خودش ریپو را با `repo_type="dataset"` می‌سازد
+> (و با `--public` عمومی، وگرنه خصوصی). ساخت دستی فقط برای این است که License/توضیح‌ها
+> را از اول خودتان تنظیم کنید. آدرس پروفایل‌تان را ببینید تا نام فضا دقیق باشد
+> (مثلاً `AliErfun`) — `--repo AliErfun/<name>`.
 
 1. `https://huggingface.co/new-dataset`
 2. **Owner**: حساب خودتان — **Repo name**: `qscanner-rag-data`
