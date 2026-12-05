@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 25
     env:
       QS_API: https://qscanner-rag.alisport1384.workers.dev
-      HF_REPO: AliErfun/AAIP-iron-data
+      HF_REPO: AliErfun/aaip
       MODE: ${{ inputs.mode }}
       BATCH: ${{ inputs.batch }}
       INCLUDE_DRAFT: ${{ inputs.include_draft }}
