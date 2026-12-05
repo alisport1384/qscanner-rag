@@ -133,3 +133,5 @@ jobs:
           if open_b:
               print(f"- بازماندهٔ باز: #{open_b[0]['id']} ({open_b[0].get('records', 0)} رکورد)")
           PY
+
+# re-arm scheduled trigger (trivial edit to force GitHub to re-register the cron)
