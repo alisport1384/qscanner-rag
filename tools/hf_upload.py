@@ -193,7 +193,11 @@ def write_layers(lines, staging: Path, include_draft_train: bool):
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("w", encoding="utf-8") as f:
             for r in recs:
-                f.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
+                # The Worker can return JSON containing UTF-16 surrogate code units
+                # (for example emoji from escaped API payloads). With ensure_ascii=False,
+                # Python cannot UTF-8 encode those lone surrogates and aborts the batch.
+                # ASCII-escaped JSON is valid JSONL and round-trips to the same Unicode.
+                f.write(json.dumps(r, ensure_ascii=True, separators=(",", ":")) + "\n")
         files.append(out)
     if skipped:
         log("  ⏭️  کنار گذاشته: " + ", ".join(f"{k}={v}" for k, v in skipped.items() if v))
